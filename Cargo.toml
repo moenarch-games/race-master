@@ -1,0 +1,49 @@
+[workspace]
+members = ["crates/race-master-sim"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+race-master-sim = { path = "crates/race-master-sim" }
+physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev = "1f8a4e5d2e137ecc30277878df3bfaa0868f7a82" }
+hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
+noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
+# The WebGL 2 fallback's JavaScript half is pinned beside it: scripts/fetch-webgl.sh.
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", rev = "5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21" }
+input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings", rev = "443cd305fe96ac28cea9a913d3cc43c36594c3d2" }
+settings-core = { git = "https://github.com/moritzbrantner/settings", rev = "873b4ffb2cd2de1650d02f17a79e6ba78a3aa355" }
+game-audio = { git = "https://github.com/moritzbrantner/game-audio", rev = "7a4955e597ff5665b5d5ce3aaafb87313ac9c59a" }
+# The simulation's transcendental functions: pure Rust, so native and `wasm32` compute them alike.
+libm = "0.2.16"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# The simulation's time is spent inside the physics step.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.race-master-sim]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+# For measuring while working: nearly release speed, built in seconds.
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = true

@@ -1,0 +1,252 @@
+//! A run: a car on a track, from the start line to the finish.
+//!
+//! The clock stands until the driver first accelerates and counts ticks, so a time is exact. Every
+//! checkpoint has to be passed, in order. Going back to the last one costs only the time it takes.
+//! A run is its track and the [`Controls`] of every tick, and goes the same way each time.
+
+use crate::car::{Car, Controls, Motion, build};
+use crate::ground::{Road, build as lay};
+use crate::hash::Hasher;
+use crate::math::{Quaternion, Vector, facing};
+use crate::piece::{Frame, GATE};
+use crate::track::Course;
+use crate::{STEP, STEPS, TICK, physics};
+use physics_engine::approximate::World;
+use std::sync::Arc;
+
+/// A car below this height is in the sea.
+pub const DROWNED: f32 = 0.6;
+
+/// What happened in a tick, for whoever shows and sounds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    Go,
+    /// Passed a checkpoint: which, and the ticks.
+    Split(usize, u32),
+    /// Crossed the line with this many checkpoints missing.
+    Missing(usize),
+    Finished(u32),
+    PutBack,
+    /// Hit something, at this change of speed (m/s).
+    Hit(f32),
+    /// Came down after this many seconds in the air.
+    Landed(f32),
+    Boost,
+}
+
+/// Where a car goes back to.
+#[derive(Clone, Copy, Debug)]
+struct Back {
+    frame: Frame,
+    speed: f32,
+}
+
+/// See the module.
+#[derive(Clone, Debug)]
+pub struct Run {
+    pub course: Arc<Course>,
+    road: Road,
+    pub world: World,
+    pub car: Car,
+    started: bool,
+    ticks: u32,
+    /// Ticks at which each checkpoint was passed.
+    pub splits: Vec<u32>,
+    pub finished: Option<u32>,
+    /// How far along the course the car has come (metres).
+    farthest: f32,
+    back: Back,
+    airborne: f32,
+}
+
+fn standing(frame: &Frame) -> (Vector, Quaternion) {
+    (frame.at + frame.up * 0.01, facing(frame.ahead, frame.up))
+}
+
+impl Run {
+    /// Puts a car on the start line. A new run is best cloned from one that is ready: the road is
+    /// shared, so that takes no time.
+    ///
+    /// # Panics
+    ///
+    /// If the physics does not take the track, which it does for every piece.
+    #[must_use]
+    pub fn new(course: Arc<Course>) -> Self {
+        let mut world = physics();
+        lay(&mut world, &course).expect("pieces the physics takes");
+        let frame = course.at(course.spawn());
+        let (at, turned) = standing(&frame);
+        let car = Car::new(&mut world, 1, at, turned, frame.along).expect("a car");
+        let mut run = Self {
+            road: Road(Arc::clone(&course)),
+            course,
+            world,
+            car,
+            started: false,
+            ticks: 0,
+            splits: Vec::new(),
+            finished: None,
+            farthest: 0.0,
+            back: Back { frame, speed: 0.0 },
+            airborne: 0.0,
+        };
+        // Down on its springs.
+        for _ in 0..STEPS * 100 {
+            run.step(Controls::default());
+        }
+        run
+    }
+
+    /// Ticks on the clock.
+    #[must_use]
+    pub fn ticks(&self) -> u32 {
+        self.finished.unwrap_or(self.ticks)
+    }
+
+    /// Ticks since the clock started, also after the finish.
+    #[must_use]
+    pub fn ticks_driven(&self) -> u32 {
+        self.ticks
+    }
+
+    #[must_use]
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
+    #[must_use]
+    pub fn motion(&self) -> Motion {
+        self.car.motion(&self.world)
+    }
+
+    /// Puts the car down at `along` with `speed`, for tests.
+    ///
+    /// # Panics
+    ///
+    /// If the physics does not take the car.
+    pub fn put(&mut self, along: f32, speed: f32) {
+        let frame = self.course.at(along);
+        self.started = true;
+        self.set(Back { frame, speed });
+    }
+
+    fn set(&mut self, back: Back) {
+        let (at, turned) = standing(&back.frame);
+        self.car
+            .place(&mut self.world, at, turned, back.speed, back.frame.along)
+            .expect("a finite place");
+        self.airborne = 0.0;
+    }
+
+    fn step(&mut self, controls: Controls) -> f32 {
+        self.car.drive(&mut self.world, &self.road, controls, STEP);
+        let mut hit = self.car.blow;
+        let report = self.world.step(f64::from(STEP)).expect("a finite world");
+        for contact in &report.contact_impulses {
+            if [contact.a, contact.b].contains(&self.car.body()) {
+                hit = hit.max(contact.normal_impulse / build::MASS);
+            }
+        }
+        hit
+    }
+
+    /// One tick, and what happened in it.
+    pub fn tick(&mut self, mut controls: Controls) -> Vec<Event> {
+        let mut events = Vec::new();
+        if !self.started {
+            if controls.throttle == 0 {
+                return events;
+            }
+            self.started = true;
+            events.push(Event::Go);
+        }
+        self.ticks += 1;
+        if self.finished.is_some() {
+            // Over the line the car stops by itself.
+            controls = Controls::default();
+            if self.motion().forwards() > 2.0 {
+                controls.brake = 255;
+            }
+        }
+        let (before, boost) = (self.motion().position, self.car.boost);
+        let mut hit = 0.0f32;
+        for _ in 0..STEPS {
+            hit = hit.max(self.step(controls));
+        }
+        if hit > 1.0 {
+            events.push(Event::Hit(hit));
+        }
+        if self.car.boost > boost && boost == 0.0 {
+            events.push(Event::Boost);
+        }
+        if self.car.flying() {
+            self.airborne += TICK;
+        } else {
+            if self.airborne > 0.25 {
+                events.push(Event::Landed(self.airborne));
+            }
+            self.airborne = 0.0;
+        }
+        self.farthest = self.farthest.max(self.car.along);
+        let motion = self.motion();
+        if self.finished.is_none() {
+            self.gates(before, &motion, &mut events);
+        }
+        let drowned = motion.position.1 < DROWNED;
+        if self.finished.is_none() && (controls.respawn || drowned) {
+            self.set(self.back);
+            events.push(Event::PutBack);
+        }
+        events
+    }
+
+    fn gates(&mut self, before: Vector, motion: &Motion, events: &mut Vec<Event>) {
+        let checkpoints = self.course.gates.len() - 1;
+        let next = self.splits.len();
+        let crosses = |frame: &Frame| {
+            let (from, to) = (before - frame.at, motion.position - frame.at);
+            let (side, over) = (to.dot(frame.right()), to.dot(frame.up));
+            from.dot(frame.ahead) < 0.0
+                && to.dot(frame.ahead) >= 0.0
+                && side.abs() < frame.half + 0.5
+                && (-1.0..GATE).contains(&over)
+        };
+        if next < checkpoints && crosses(&self.course.gates[next].frame) {
+            let gate = self.course.gates[next];
+            self.splits.push(self.ticks);
+            self.back = Back {
+                frame: Frame {
+                    along: gate.along,
+                    ..gate.frame
+                },
+                speed: motion.forwards().max(0.0),
+            };
+            events.push(Event::Split(next, self.ticks));
+        }
+        if crosses(&self.course.gates[checkpoints].frame) {
+            let missing = checkpoints - self.splits.len();
+            if missing == 0 {
+                self.finished = Some(self.ticks);
+                events.push(Event::Finished(self.ticks));
+            } else {
+                events.push(Event::Missing(missing));
+            }
+        }
+    }
+
+    /// How far along the course the car has come (metres).
+    #[must_use]
+    pub fn farthest(&self) -> f32 {
+        self.farthest
+    }
+
+    /// The hash of everything that decides how the run goes on.
+    #[must_use]
+    pub fn state_hash(&self) -> u64 {
+        let mut hasher = Hasher::default();
+        hasher.word(u64::from(self.ticks));
+        hasher.word(self.splits.len() as u64);
+        self.car.hash(&self.world, &mut hasher);
+        hasher.finish()
+    }
+}
