@@ -73,3 +73,14 @@ Not the owner's decisions; written down so that they can be questioned.
   rolls over triangles feels each edge at 300 km/h. A ray that stands on the road's smooth curve feels
   none. The body still is a rigid body in the engine.
 - **The kit's models live in asset-tooling** like the sister games' kits. Pieces are described once, there.
+
+## What the engines lack
+
+Worked around here; the workarounds go when the issues are closed.
+
+- A camera cannot roll, so the world turns about the eye in loops
+  ([render-engine#691](https://github.com/moritzbrantner/render-engine/issues/691)).
+- The WebGL 2 lane cuts off beyond 2000 m unless the page sets a far plane
+  ([render-engine#690](https://github.com/moritzbrantner/render-engine/issues/690)).
+- A playing sound's pitch cannot follow the engine, which is a row of 14 tones instead
+  ([game-audio#28](https://github.com/moritzbrantner/game-audio/issues/28)).

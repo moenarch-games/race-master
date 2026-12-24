@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/race-master-sim"]
+members = ["crates/race-master-sim", "crates/race-master-client"]
 resolver = "3"
 
 [workspace.package]
