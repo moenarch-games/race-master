@@ -80,6 +80,8 @@ Not the owner's decisions; written down so that they can be questioned.
   owner asked for Blender, not for that place. Each piece is described once, there: the drawn road, the
   joins and what the wheels stand on all come from the same frames, and a test compares them with the
   simulation's `pieces.json`.
+- **Which build of the kit the game draws is pinned**, and Renovate raises the pin when a new one is
+  published, as Shade does. A build that changes the shape of a piece fails the test and waits for a person.
 - **No game without the kit.** The first version drew stand-ins made in code. They went when the kit
   came: two looks to keep alike are worse than a script that must run once.
 

@@ -10,7 +10,7 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 - `web/` is the page and `web/webgl.js` the WebGL 2 fallback on render-engine's mirror. Its JavaScript archive is pinned in `scripts/fetch-webgl.sh` and has to match the render-engine commit in `Cargo.toml`.
 - Reusable physics, rendering, audio, input and settings belong in their own repositories, pinned by commit in `Cargo.toml`. Report what they lack there; keep a workaround here small and name its issue.
 - `docs/decisions/atlas.md` separates the owner's decisions from open questions. Do not record your own choice as decided.
-- The models are asset-tooling's release `stunt-track-kit`; `scripts/fetch-kit.sh` gets the archive that `assets/stunt-track-kit.pin.json` names. The release is rolling: when it is published anew, the fetch fails until the pin is raised. The shape of a piece is made there (`adapters/blender/track_pieces.py` writes `pieces.json`), so a changed piece needs the kit published first, then the raised pin and the new `pieces.json` in one pull request here; a test compares them.
+- The models are asset-tooling's release `stunt-track-kit`; `scripts/fetch-kit.sh` gets the build that `assets/stunt-track-kit.pin.json` names. Every build stays as it is under its own number; Renovate raises the pin (`renovate.json`) and CI judges it. The shape of a piece is made there (`adapters/blender/track_pieces.py` writes `pieces.json`), so a changed piece needs the kit published first, then the raised pin and the new `pieces.json` in one pull request here; a test compares them.
 
 ## Tracks
 
