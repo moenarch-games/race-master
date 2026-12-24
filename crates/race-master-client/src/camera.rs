@@ -191,7 +191,7 @@ impl Camera {
         let ahead = ahead.normalize_or(Vec3::NEG_Z);
         let roll = match self.mount {
             Mount::Bonnet => 1.0,
-            _ => smooth(0.45, 0.75, ahead.y.abs()).max(smooth(-0.35, -0.05, -up.y)),
+            _ => smooth(0.45, 0.75, ahead.y.abs()).max(smooth(0.1, 0.4, -up.y)),
         };
         View {
             eye,
