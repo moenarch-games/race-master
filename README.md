@@ -20,7 +20,9 @@ before you see it. Their runs are the bronze, silver and gold times.
 | --- | --- |
 | ![Upside down in a loop over the sea](docs/pictures/loop.jpg) | ![The finish with time, medal and splits](docs/pictures/finish.jpg) |
 
-![A whole generated track from above](docs/pictures/overview.jpg)
+![A generated track: dirt under a jump that comes back over it](docs/pictures/dirt.jpg)
+
+![A whole track from above](docs/pictures/overview.jpg)
 
 ## How to play
 
@@ -49,6 +51,7 @@ The page's address always leads to the track you drive (`?track=3`, `?seed=4711&
 ## Running it
 
 ```sh
+scripts/fetch-kit.sh                                           # the models, once
 cargo run --release -p race-master-client                      # the game
 cargo run --release -p race-master-client -- --seed 4711 --level 4
 scripts/build-web.sh                                           # the page, in web/dist
@@ -61,6 +64,8 @@ On Linux the build needs `libasound2-dev`. Without a GPU, set `WGPU_FORCE_FALLBA
 `race-master-sim` is the game without pictures: tracks as plain data, the car, the run, the machine
 drivers and the generator, on [physics-engine](https://github.com/moritzbrantner/physics-engine).
 `race-master-client` shows it with [render-engine](https://github.com/moritzbrantner/render-engine).
+The models are made in Blender by scripts, as asset-tooling's
+[stunt-track kit](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/stunt-track-kit.md).
 [AGENTS.md](AGENTS.md) says where things are and how they are checked,
 [docs/handling.md](docs/handling.md) has the car in numbers, and
 [docs/decisions/atlas.md](docs/decisions/atlas.md) what is decided and what is open.

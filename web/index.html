@@ -11,6 +11,15 @@
     <title>Race Master</title>
     <link rel="icon" href="data:," />
     <link rel="preload" as="fetch" crossorigin href="./race_master_client_bg.wasm" fetchpriority="high" />
+    <script>
+      // The models (asset-tooling's stunt-track kit): on their way while the program loads.
+      window.kit = fetch("./stunt-track.kit.tar.gz").then((response) => {
+        if (!response.ok) throw new Error(`the models: ${response.status}`);
+        const tar = response.body.pipeThrough(new DecompressionStream("gzip"));
+        return new Response(tar).arrayBuffer();
+      });
+      window.kit.catch(() => {}); // The program tells the player.
+    </script>
     <script type="importmap">
       {"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}
     </script>

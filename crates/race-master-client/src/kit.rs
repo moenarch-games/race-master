@@ -1,0 +1,326 @@
+//! The models, by the names asset-tooling's stunt-track kit gives them, each with the coarser
+//! levels it is drawn with from afar. `scripts/fetch-kit.sh` fetches the kit.
+
+use race_master_sim::piece::PIECES;
+use render_engine::glam::Vec3;
+use render_engine::material::StandardMaterial;
+use render_engine::world::{MaterialId, MeshId, World};
+use render_engine_kits::lod::{LodChain, LodView, Tier};
+use render_engine_kits::texture::Encoding;
+use render_engine_kits::{Kit as Files, Loader};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// What a car can wear, as the player reads it. The kit's skins have the same names.
+pub const SKINS: [&str; 5] = ["Signal", "Tide", "Gorse", "Kelp", "Chalk"];
+/// The skin a ghost wears, in its own colour.
+pub const PALE: usize = 4;
+
+pub const ROCKS: [&str; 4] = [
+    "rock.stack-1",
+    "rock.stack-2",
+    "rock.stack-3",
+    "rock.stack-4",
+];
+pub const BANKS: [&str; 2] = ["bank.sand-1", "bank.sand-2"];
+pub const HEADS: [&str; 2] = ["land.head-1", "land.head-2"];
+
+/// Every other model the game draws.
+const NAMES: [&str; 22] = [
+    "car.wheel",
+    "car.light",
+    "gate.start",
+    "gate.start-light",
+    "gate.check",
+    "gate.check-light",
+    "gate.finish",
+    "gate.finish-light",
+    "pylon.shaft",
+    "pylon.head",
+    "pylon.foot",
+    "sign.left",
+    "sign.right",
+    "rock.arch",
+    "tower.light",
+    "tower.light-lamp",
+    "tower.crane",
+    "wind.tower",
+    "wind.rotor",
+    "stand.seats",
+    "sea.buoy",
+    "sea.boat",
+];
+
+fn body(skin: usize) -> String {
+    format!("car.body-{}", SKINS[skin].to_lowercase())
+}
+
+/// Every name the game draws.
+fn names() -> impl Iterator<Item = String> {
+    let pieces = PIECES.iter().map(|piece| format!("track.{}", piece.id));
+    let rest = NAMES.into_iter().chain(ROCKS).chain(BANKS).chain(HEADS);
+    pieces
+        .chain((0..SKINS.len()).map(body))
+        .chain(rest.map(str::to_owned))
+}
+
+/// One node of a model: a piece of track has its road, its girder, its rails and its pads.
+pub struct Part {
+    pub name: String,
+    /// From the finest level to the coarsest.
+    pub meshes: Vec<MeshId>,
+}
+
+pub struct Model {
+    pub parts: Vec<Part>,
+    chain: LodChain,
+}
+
+impl Model {
+    /// The level for a copy `scale` times as large, `distance` metres from the eye.
+    pub fn level(&self, distance: f32, scale: f32, fov: f32) -> usize {
+        let view = LodView {
+            tier: Tier::High,
+            fov_y: fov,
+            scale,
+        };
+        self.chain.select(distance, view).unwrap_or(0)
+    }
+
+    /// The middle of what it fills.
+    pub fn middle(&self) -> Vec3 {
+        self.chain.center
+    }
+}
+
+pub struct Kit {
+    models: BTreeMap<String, Rc<Model>>,
+    /// The kit's one material.
+    pub lit: MaterialId,
+    /// The same, shining by itself.
+    pub glow: MaterialId,
+    /// Where the rotor turns on its tower.
+    pub hub: Vec3,
+}
+
+impl Kit {
+    /// Puts every model of the kit in `tar` into `world`.
+    ///
+    /// # Errors
+    ///
+    /// If `tar` is not the stunt-track kit.
+    pub fn new(world: &mut World, tar: &[u8]) -> Result<Self, String> {
+        let kit = Files::open(unpack(tar)?).map_err(|error| error.to_string())?;
+        let mut loader = Loader::new(Encoding::Rgba8);
+        let mut material = None;
+        let mut models = BTreeMap::new();
+        for name in names() {
+            let key = format!("stunt.{name}");
+            let failed = |error: render_engine_kits::Error| format!("{key}: {error}");
+            let chain = kit
+                .lod_chain(&key)
+                .ok_or_else(|| format!("the kit has no {key}"))?;
+            let mut parts: Vec<Part> = Vec::new();
+            for (level, of) in chain.levels.iter().enumerate() {
+                let nodes = nodes(&kit, &key, &of.variant)?;
+                let scene = kit.scene(&key, &of.variant).map_err(failed)?;
+                if nodes.len() != scene.parts.len() {
+                    return Err(format!("{key} has an empty part"));
+                }
+                for (node, part) in nodes.into_iter().zip(scene.parts) {
+                    if material.is_none() {
+                        let made = loader.material(world, &kit, &part.material);
+                        material = Some(made.map_err(failed)?);
+                    }
+                    let mesh = world.add_mesh(&part.mesh);
+                    match parts.iter_mut().find(|part| part.name == node) {
+                        Some(part) => part.meshes.push(mesh),
+                        None if level == 0 => parts.push(Part {
+                            name: node,
+                            meshes: vec![mesh],
+                        }),
+                        None => return Err(format!("{key} has {node} only from afar")),
+                    }
+                }
+                if parts.iter().any(|part| part.meshes.len() != level + 1) {
+                    return Err(format!("{key} loses a part in {}", of.variant));
+                }
+            }
+            models.insert(name, Rc::new(Model { parts, chain }));
+        }
+        let lit = material.ok_or("the kit is empty")?;
+        let glow = StandardMaterial {
+            unlit: true,
+            normal_map_texture: None,
+            ..lit
+        };
+        let hub = &kit.descriptor().ok_or("the kit is not described")?["wind"]["hub"];
+        #[allow(clippy::cast_possible_truncation)]
+        let hub = [0, 1, 2].map(|axis| hub[axis].as_f64().unwrap_or(0.0) as f32);
+        Ok(Self {
+            models,
+            lit: world.add_material(&lit),
+            glow: world.add_material(&glow),
+            hub: Vec3::from(hub),
+        })
+    }
+
+    /// # Panics
+    ///
+    /// If no model has the name, which `new` rules out for the names here.
+    pub fn get(&self, name: &str) -> Rc<Model> {
+        Rc::clone(&self.models[name])
+    }
+
+    pub fn body(&self, skin: usize) -> Rc<Model> {
+        self.get(&body(skin))
+    }
+}
+
+type Tar = BTreeMap<String, Vec<u8>>;
+
+/// The names of a scene's nodes in the order in which the reader gives its parts, which it gives
+/// no names (render-engine#692): from the last to the first.
+fn nodes(kit: &Files<Tar>, key: &str, variant: &str) -> Result<Vec<String>, String> {
+    let path = kit.scene_path(key, variant).unwrap_or_default();
+    let scene = kit.read(path).map_err(|error| error.to_string())?;
+    let scene: serde_json::Value =
+        serde_json::from_slice(&scene).map_err(|error| format!("{path}: {error}"))?;
+    let roots = scene["scenes"][0]["nodes"].as_array();
+    let names = roots.into_iter().flatten().rev().map(|root| {
+        let index = root.as_u64().and_then(|index| usize::try_from(index).ok());
+        let name = &scene["nodes"][index.unwrap_or(usize::MAX)]["name"];
+        name.as_str().map(str::to_owned)
+    });
+    names
+        .collect::<Option<_>>()
+        .ok_or_else(|| format!("{path} has a node without a name"))
+}
+
+/// The files of a tar archive as asset-tooling packs them (ustar: regular files, short names).
+fn unpack(tar: &[u8]) -> Result<Tar, String> {
+    const BLOCK: usize = 512;
+    let text = |field: &[u8]| {
+        let end = field.iter().position(|byte| *byte == 0);
+        String::from_utf8_lossy(&field[..end.unwrap_or(field.len())]).into_owned()
+    };
+    let mut files = Tar::new();
+    let mut at = 0;
+    while let Some(header) = tar.get(at..at + BLOCK).filter(|header| header[0] != 0) {
+        let name = text(&header[..100]);
+        let size = usize::from_str_radix(text(&header[124..136]).trim(), 8)
+            .map_err(|_| format!("the kit's archive is damaged at {name:?}"))?;
+        at += BLOCK;
+        let file = tar
+            .get(at..at + size)
+            .ok_or_else(|| format!("the kit's archive ends within {name:?}"))?;
+        if matches!(header[156], 0 | b'0') {
+            let folder = text(&header[345..500]);
+            let path = if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            };
+            files.insert(path, file.to_vec());
+        }
+        at += size.next_multiple_of(BLOCK);
+    }
+    Ok(files)
+}
+
+/// The kit's archive: beside the program, or where the script puts it.
+///
+/// # Errors
+///
+/// If it is in neither place.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read() -> Result<Vec<u8>, String> {
+    const FETCHED: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/stunt-track.kit.tar"
+    );
+    let beside = std::env::current_exe()
+        .ok()
+        .map(|program| program.with_file_name("stunt-track.kit.tar"));
+    beside
+        .into_iter()
+        .chain([FETCHED.into()])
+        .find_map(|path| std::fs::read(path).ok())
+        .ok_or_else(|| "the models are missing: run scripts/fetch-kit.sh".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use race_master_sim::car::build;
+    use serde_json::Value;
+
+    /// Whole numbers are written with or without a point.
+    fn same(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+            }
+            (Value::Object(a), Value::Object(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(key, a)| b.get(key).is_some_and(|b| same(a, b)))
+            }
+            _ => a == b,
+        }
+    }
+
+    #[test]
+    fn the_kit_has_every_model_and_is_what_the_simulation_drives_on() {
+        let tar = read().unwrap();
+        let mut world = World::mirrored();
+        let kit = Kit::new(&mut world, &tar).unwrap();
+        for name in names() {
+            let model = kit.get(&name);
+            let levels = [10.0, 300.0, 1_000.0, 4_000.0].map(|far| model.level(far, 1.0, 1.0));
+            assert!(levels.is_sorted() && levels[0] == 0, "{name}: {levels:?}");
+        }
+        for piece in PIECES.iter() {
+            let model = kit.get(&format!("track.{}", piece.id));
+            let has = |name: &str| model.parts.iter().any(|part| part.name == name);
+            assert!(has("road") && has("girder"), "{}", piece.id);
+            assert_eq!(has("dirt"), piece.dirt, "{}", piece.id);
+            assert_eq!(has("pad-light"), !piece.pads.is_empty(), "{}", piece.id);
+            assert!(has("rail") || !piece.rails, "{}", piece.id);
+        }
+
+        let files = Files::open(unpack(&tar).unwrap()).unwrap();
+        let described = files.descriptor().unwrap();
+        let mut track = described["track"].clone();
+        for piece in track["pieces"].as_array_mut().unwrap() {
+            piece.as_object_mut().unwrap().remove("collisionMesh");
+        }
+        track.as_object_mut().unwrap().remove("frame");
+        let driven = include_str!("../../race-master-sim/src/pieces.json");
+        let driven: Value = serde_json::from_str(driven).unwrap();
+        assert!(
+            same(&track, &driven),
+            "the kit's pieces are not those of the simulation"
+        );
+        for (i, hub) in described["car"]["hubs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let wanted = build::hub(i);
+            let wanted = [wanted.0, wanted.1, wanted.2];
+            for (axis, wanted) in wanted.into_iter().enumerate() {
+                assert!((hub[axis].as_f64().unwrap() - f64::from(wanted)).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_archive_is_refused() {
+        assert!(unpack(&[b'x'; 700]).is_err());
+        assert!(unpack(&[]).unwrap().is_empty());
+        assert!(Kit::new(&mut World::mirrored(), &[]).is_err());
+    }
+}

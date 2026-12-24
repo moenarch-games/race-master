@@ -5,11 +5,12 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 ## Boundaries
 
 - `race-master-sim` owns the game: the pieces (`piece`, from `pieces.json`), tracks as data with their check and text form (`track`), what wheels and body feel of them (`ground`), the car (`car`, `tyre`, `surface`), a run with its checkpoints and clock (`run`), stored runs (`replay`), the machine driver (`driver`), tracks from seeds (`generate`) and the ten that come with the game (`series`). It draws nothing and reads no input.
-- `race-master-client` shows it, natively and as the page: `game` turns input into `Controls` and ticks into pictures, `prepare` gets a track ready in slices, `stage` draws the track, the coast and the cars, `camera` has the views, `hud` everything written, `records` the best runs, `gpu` is render-engine on a window, a canvas or offscreen. It never changes the simulation except through `Controls`.
+- `race-master-client` shows it, natively and as the page: `game` turns input into `Controls` and ticks into pictures, `prepare` gets a track ready in slices, `stage` draws the track, the coast and the cars with the models of `kit`, `camera` has the views, `hud` everything written, `records` the best runs, `gpu` is render-engine on a window, a canvas or offscreen. It never changes the simulation except through `Controls`.
 - The game's name is `NAME` in the client's `lib.rs`; the page, the crates and the storage keys carry it too, nothing else.
 - `web/` is the page and `web/webgl.js` the WebGL 2 fallback on render-engine's mirror. Its JavaScript archive is pinned in `scripts/fetch-webgl.sh` and has to match the render-engine commit in `Cargo.toml`.
 - Reusable physics, rendering, audio, input and settings belong in their own repositories, pinned by commit in `Cargo.toml`. Report what they lack there; keep a workaround here small and name its issue.
 - `docs/decisions/atlas.md` separates the owner's decisions from open questions. Do not record your own choice as decided.
+- The models are asset-tooling's release `stunt-track-kit`; `scripts/fetch-kit.sh` gets the archive that `assets/stunt-track-kit.pin.json` names. The release is rolling: when it is published anew, the fetch fails until the pin is raised. The shape of a piece is made there (`adapters/blender/track_pieces.py` writes `pieces.json`), so a changed piece needs the kit published first, then the raised pin and the new `pieces.json` in one pull request here; a test compares them.
 
 ## Tracks
 

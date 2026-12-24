@@ -8,13 +8,14 @@ use render_engine::glam::Vec2;
 use std::sync::Arc;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-pub type GpuReady = Result<Gpu, String>;
+/// The GPU, and the archive of the models.
+pub type GpuReady = Result<(Gpu, Vec<u8>), String>;
 
 pub struct App {
     proxy: EventLoopProxy<GpuReady>,
@@ -87,7 +88,7 @@ impl ApplicationHandler<GpuReady> for App {
         #[cfg(not(target_arch = "wasm32"))]
         let attributes = Window::default_attributes()
             .with_title(crate::NAME)
-            .with_inner_size(LogicalSize::new(1280, 720));
+            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
         #[cfg(target_arch = "wasm32")]
         let attributes = {
             use winit::platform::web::WindowAttributesExtWebSys;
@@ -105,7 +106,15 @@ impl ApplicationHandler<GpuReady> for App {
         self.window = Some(window.clone());
         let proxy = self.proxy.clone();
         let create = async move {
-            let _ = proxy.send_event(Gpu::new(window).await);
+            let ready = async {
+                let gpu = Gpu::new(window).await?;
+                #[cfg(target_arch = "wasm32")]
+                let kit = crate::web::kit().await?;
+                #[cfg(not(target_arch = "wasm32"))]
+                let kit = crate::kit::read()?;
+                Ok((gpu, kit))
+            };
+            let _ = proxy.send_event(ready.await);
         };
         #[cfg(not(target_arch = "wasm32"))]
         pollster::block_on(create);
@@ -114,9 +123,13 @@ impl ApplicationHandler<GpuReady> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, gpu: GpuReady) {
-        match gpu {
-            Ok(mut gpu) => {
-                let game = Game::new(&mut gpu, self.options.clone(), Some(Sounds::new()), true);
+        let ready = gpu.and_then(|(mut gpu, kit)| {
+            let sounds = Some(Sounds::new());
+            let game = Game::new(&mut gpu, self.options.clone(), sounds, true, &kit)?;
+            Ok((gpu, game))
+        });
+        match ready {
+            Ok((gpu, game)) => {
                 gpu.warm_up();
                 self.playing = Some((gpu, game));
                 #[cfg(target_arch = "wasm32")]

@@ -1,21 +1,23 @@
 //! What stands in the world, as render-engine instances: the track, the coast around it and the
 //! cars. It only reads the simulation.
 
-use crate::models::{self, ORANGE, Road, SKY, TEAL, vec3};
+use crate::kit::{self, BANKS, HEADS, Kit, Model, Part, ROCKS};
+use crate::models::{self, ORANGE, SKY, TEAL, vec3};
 use crate::shape::Dice;
-use crate::texture::{self, Surface as Texture};
+use crate::texture;
 use race_master_sim::car::{Car, Motion, build};
 use race_master_sim::math::Quaternion;
 use race_master_sim::piece::Frame;
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{Course, Placed};
-use render_engine::glam::{EulerRot, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+use render_engine::glam::{EulerRot, IVec2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::StandardMaterial;
 use render_engine::mesh::MeshData;
 use render_engine::world::{
     Appearance, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World,
 };
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// The way sunlight goes.
 pub const SUN: Vec3 = Vec3::new(0.50, -0.62, -0.60);
@@ -73,62 +75,46 @@ impl Shown {
     }
 }
 
-/// Colours a car can have (linear).
-pub const PAINTS: [(&str, Vec3); 5] = [
-    ("Signal", Vec3::new(0.85, 0.16, 0.02)),
-    ("Tide", Vec3::new(0.01, 0.30, 0.42)),
-    ("Gorse", Vec3::new(0.90, 0.56, 0.02)),
-    ("Kelp", Vec3::new(0.05, 0.22, 0.06)),
-    ("Chalk", Vec3::new(0.72, 0.74, 0.74)),
-];
-
-struct Materials {
-    tarmac: MaterialId,
-    dirt: MaterialId,
-    rail: MaterialId,
-    concrete: MaterialId,
-    paint: MaterialId,
-    rubber: MaterialId,
-    glow: MaterialId,
-    sea: MaterialId,
+/// What a car wears.
+#[derive(Clone, Copy, Debug)]
+pub enum Coat {
+    /// One of the [`kit::SKINS`].
+    Skin(usize),
+    /// A ghost's colour; it is see-through.
+    Ghost(Vec3),
 }
 
-/// Meshes and the materials they wear.
-type Look = Vec<(MeshId, MaterialId)>;
-
-struct CarLook {
-    paint: MeshId,
-    trim: MeshId,
-    lights: MeshId,
-    wheel: MeshId,
-}
-
-/// The instances of one car.
-struct CarBody {
-    parts: Vec<InstanceId>,
-}
-
-/// An arch that shows by its colour whether it was passed.
-struct Arch {
-    glow: InstanceId,
+/// A part of a model that stands in the world.
+struct Standing {
+    id: InstanceId,
+    /// As it is in an upright world.
     base: Instance,
+    model: Rc<Model>,
+    part: usize,
+    /// The middle of what the model fills, and how much larger it is than made.
+    middle: Vec3,
+    scale: f32,
+    level: usize,
+}
+
+struct Rotor {
+    standing: Standing,
+    hub: Mat4,
+    phase: f32,
 }
 
 pub struct Stage {
-    materials: Materials,
-    car: CarLook,
-    roads: HashMap<(u8, bool, bool), Look>,
-    /// Stands still: with the instance as it is in an upright world.
-    fixed: Vec<(InstanceId, Instance)>,
-    /// Of the fixed ones, those that belong to the track and go with it.
-    track: Vec<(InstanceId, Instance)>,
-    arches: Vec<Arch>,
-    rotors: Vec<(InstanceId, Instance, Mat4, f32)>,
+    kit: Kit,
+    /// Stands still and goes with the track.
+    track: Vec<Standing>,
+    /// Where the lights of the checkpoints are in `track`.
+    lights: Vec<usize>,
+    rotors: Vec<Rotor>,
     sky: (InstanceId, Instance),
     sea: (InstanceId, Instance),
-    cars: Vec<CarBody>,
+    /// The parts of each car.
+    cars: Vec<Vec<InstanceId>>,
     tilt: Mat4,
-    meshes: Vec<MeshId>,
 }
 
 fn instance(mesh: MeshId, material: MaterialId, place: Mat4) -> Instance {
@@ -159,173 +145,219 @@ fn standing_at(part: &Placed) -> Mat4 {
     Mat4::from_translation(vec3(part.at.place())) * Mat4::from_mat3(turn)
 }
 
-impl Stage {
-    pub fn new(world: &mut World) -> Self {
-        let mut textured = |texture: &Texture, base: StandardMaterial| {
-            let material = StandardMaterial {
-                base_color_texture: Some(world.add_texture(&texture.color)),
-                normal_map_texture: Some(world.add_texture(&texture.normal)),
-                ..base
-            };
-            world.add_material(&material)
-        };
-        let rough = |roughness: f32| StandardMaterial {
-            base_color: Vec4::ONE,
-            perceptual_roughness: roughness,
-            metallic: 0.0,
-            reflectance: 0.4,
-            ..StandardMaterial::default()
-        };
-        let tarmac = textured(&texture::tarmac(), rough(0.72));
-        let dirt = textured(&texture::dirt(), rough(0.95));
-        let rail = textured(&texture::rail(), rough(0.45));
-        let concrete = textured(&texture::grain(), rough(0.85));
-        let sea = textured(
-            &texture::ripples(),
-            StandardMaterial {
-                base_color: Vec4::new(0.018, 0.115, 0.135, 1.0),
-                reflectance: 0.55,
-                ..rough(0.22)
-            },
-        );
-        let paint = world.add_material(&StandardMaterial {
-            reflectance: 0.6,
-            ..rough(0.28)
-        });
-        let rubber = world.add_material(&rough(0.7));
-        let glow = world.add_material(&StandardMaterial {
-            unlit: true,
-            ..rough(1.0)
-        });
-        let materials = Materials {
-            tarmac,
-            dirt,
-            rail,
-            concrete,
-            paint,
-            rubber,
-            glow,
-            sea,
-        };
-        let model = models::car();
-        let car = CarLook {
-            paint: world.add_mesh(&model.paint),
-            trim: world.add_mesh(&model.trim),
-            lights: world.add_mesh(&model.lights),
-            wheel: world.add_mesh(&model.wheel),
-        };
-        let dome = world.add_mesh(&models::sky(-SUN.normalize()));
-        let scale = Mat4::from_scale(Vec3::splat(SKY));
-        let dome = unshadowed(instance(dome, materials.glow, scale));
-        let sheet = world.add_mesh(&sea_mesh());
-        let sheet = unshadowed(instance(sheet, materials.sea, Mat4::IDENTITY));
+/// On the sea at `at`, turned by `turn` and `scale` times as large.
+fn afloat(at: Vec2, turn: f32, scale: f32) -> Mat4 {
+    Mat4::from_scale_rotation_translation(
+        Vec3::splat(scale),
+        Quat::from_rotation_y(turn),
+        Vec3::new(at.x, 0.0, at.y),
+    )
+}
+
+impl Standing {
+    /// Its instance as the eye sees it.
+    fn seen(&mut self, eye: Vec3, fov: f32, tilt: Mat4) -> Instance {
+        let distance = self.middle.distance(eye);
+        self.level = self.model.level(distance, self.scale, fov);
+        Instance {
+            mesh: self.model.parts[self.part].meshes[self.level],
+            world_from_local: tilt * self.base.world_from_local,
+            ..self.base
+        }
+    }
+}
+
+/// Which cells near the road are taken, and where the track lies.
+struct Room {
+    taken: HashSet<IVec2>,
+    middle: Vec2,
+    reach: f32,
+}
+
+impl Room {
+    const CELL: f32 = 16.0;
+
+    fn of(course: &Course) -> Self {
+        let mut taken = HashSet::new();
+        let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        let mut along = 0.0;
+        while along < course.length {
+            let at = vec3(course.at(along).at);
+            let at = Vec2::new(at.x, at.z);
+            (low, high) = (low.min(at), high.max(at));
+            taken.insert((at / Self::CELL).round().as_ivec2());
+            along += 8.0;
+        }
         Self {
-            sky: (world.add_instance(dome), dome),
-            sea: (world.add_instance(sheet), sheet),
-            materials,
-            car,
-            roads: HashMap::new(),
-            fixed: Vec::new(),
-            track: Vec::new(),
-            arches: Vec::new(),
-            rotors: Vec::new(),
-            cars: Vec::new(),
-            tilt: Mat4::IDENTITY,
-            meshes: Vec::new(),
+            taken,
+            middle: (low + high) / 2.0,
+            reach: ((high - low) / 2.0).length(),
         }
     }
 
-    fn put(&mut self, world: &mut World, base: Instance) -> InstanceId {
-        let id = world.add_instance(base);
-        self.track.push((id, base));
-        id
+    /// Whether a thing of this radius is clear of the road.
+    fn free(&self, at: Vec2, radius: f32) -> bool {
+        // The road is 14 m wide.
+        let clear = radius + 10.0 + Self::CELL / 2.0;
+        let cells = (clear / Self::CELL).ceil() as i32;
+        let cell = (at / Self::CELL).round().as_ivec2();
+        (-cells..=cells).all(|x| {
+            (-cells..=cells).all(|y| {
+                let near = cell + IVec2::new(x, y);
+                let away = (near.as_vec2() * Self::CELL - at).length();
+                away > clear || !self.taken.contains(&near)
+            })
+        })
     }
 
-    fn mesh(&mut self, world: &mut World, mesh: &MeshData) -> MeshId {
-        let id = world.add_mesh(mesh);
-        self.meshes.push(id);
-        id
+    /// Takes the place, so that nothing else stands there.
+    fn take(&mut self, at: Vec2, radius: f32) {
+        let cells = (radius / Self::CELL).ceil() as i32;
+        let cell = (at / Self::CELL).round().as_ivec2();
+        for x in -cells..=cells {
+            for y in -cells..=cells {
+                self.taken.insert(cell + IVec2::new(x, y));
+            }
+        }
+    }
+
+    /// A place between `from` and `to` metres from the track's middle.
+    fn somewhere(&self, dice: &mut Dice, from: f32, to: f32) -> Vec2 {
+        let turn = dice.between(0.0, std::f32::consts::TAU);
+        self.middle + Vec2::from_angle(turn) * dice.between(from, to)
+    }
+}
+
+impl Stage {
+    /// # Errors
+    ///
+    /// If `tar` is not the kit.
+    pub fn new(world: &mut World, tar: &[u8]) -> Result<Self, String> {
+        let kit = Kit::new(world, tar)?;
+        let air = world.add_material(&StandardMaterial {
+            unlit: true,
+            ..StandardMaterial::default()
+        });
+        let ripples = texture::ripples();
+        let water = StandardMaterial {
+            base_color: Vec4::new(0.018, 0.115, 0.135, 1.0),
+            base_color_texture: Some(world.add_texture(&ripples.color)),
+            normal_map_texture: Some(world.add_texture(&ripples.normal)),
+            perceptual_roughness: 0.22,
+            metallic: 0.0,
+            reflectance: 0.55,
+            ..StandardMaterial::default()
+        };
+        let water = world.add_material(&water);
+        let dome = world.add_mesh(&models::sky(-SUN.normalize()));
+        let scale = Mat4::from_scale(Vec3::splat(SKY));
+        let dome = unshadowed(instance(dome, air, scale));
+        let sheet = world.add_mesh(&sea_mesh());
+        let sheet = unshadowed(instance(sheet, water, Mat4::IDENTITY));
+        Ok(Self {
+            sky: (world.add_instance(dome), dome),
+            sea: (world.add_instance(sheet), sheet),
+            kit,
+            track: Vec::new(),
+            lights: Vec::new(),
+            rotors: Vec::new(),
+            cars: Vec::new(),
+            tilt: Mat4::IDENTITY,
+        })
+    }
+
+    /// One part of a model at `place`; what shines casts no shadow.
+    fn stand(&self, world: &mut World, model: &Rc<Model>, part: usize, place: Mat4) -> Standing {
+        let Part { name, meshes } = &model.parts[part];
+        let shines = name.ends_with("-light") || name.ends_with("-lamp");
+        let base = if shines {
+            unshadowed(instance(meshes[0], self.kit.glow, place))
+        } else {
+            instance(meshes[0], self.kit.lit, place)
+        };
+        Standing {
+            id: world.add_instance(base),
+            base,
+            part,
+            middle: place.transform_point3(model.middle()),
+            scale: place.x_axis.length(),
+            level: 0,
+            model: Rc::clone(model),
+        }
+    }
+
+    /// Stands the model of this name at `place`; where its first part is in `track`.
+    fn put(&mut self, world: &mut World, name: &str, place: Mat4) -> usize {
+        let model = self.kit.get(name);
+        let first = self.track.len();
+        for part in 0..model.parts.len() {
+            let standing = self.stand(world, &model, part, place);
+            self.track.push(standing);
+        }
+        first
     }
 
     /// Takes the old track and its coast down and builds another.
     pub fn build(&mut self, world: &mut World, course: &Course, seed: u32) {
-        for (id, _) in self.track.drain(..).chain(self.fixed.drain(..)) {
-            world.remove_instance(id);
+        let rotors = self.rotors.drain(..).map(|rotor| rotor.standing);
+        for standing in self.track.drain(..).chain(rotors) {
+            world.remove_instance(standing.id);
         }
-        for (id, ..) in self.rotors.drain(..) {
-            world.remove_instance(id);
-        }
-        self.arches.clear();
-        for mesh in self.meshes.drain(..) {
-            world.remove_mesh(mesh);
-        }
+        self.lights.clear();
         self.tilt = Mat4::IDENTITY;
         for part in &course.parts {
-            let key = (part.piece, part.surface == Surface::Dirt, part.rails);
-            if !self.roads.contains_key(&key) {
-                let look = self.road_look(world, part);
-                self.roads.insert(key, look);
-            }
-            let place = standing_at(part);
-            for (mesh, material) in self.roads[&key].clone() {
-                self.put(world, instance(mesh, material, place));
-            }
+            self.road(world, part);
         }
         self.gates(world, course);
         self.pylons(world, course);
-        self.coast(world, course, seed);
+        self.signs(world, course);
+        let mut room = Room::of(course);
+        self.stands(world, course, &mut room);
+        self.coast(world, &mut room, seed);
     }
 
-    fn road_look(&self, world: &mut World, part: &Placed) -> Look {
-        let Road {
-            deck,
-            body,
-            rails,
-            glow,
-        } = models::road(part.piece(), part.rails, 0);
-        let deck_material = match part.surface {
-            Surface::Tarmac => self.materials.tarmac,
-            Surface::Dirt => self.materials.dirt,
-        };
-        let mut look = vec![
-            (world.add_mesh(&deck), deck_material),
-            (world.add_mesh(&body), self.materials.concrete),
-        ];
-        look.extend(rails.map(|mesh| (world.add_mesh(&mesh), self.materials.rail)));
-        look.extend(glow.map(|mesh| (world.add_mesh(&mesh), self.materials.glow)));
-        look
+    fn road(&mut self, world: &mut World, placed: &Placed) {
+        let model = self.kit.get(&format!("track.{}", placed.piece().id));
+        let dirt = placed.surface == Surface::Dirt;
+        let place = standing_at(placed);
+        for (i, part) in model.parts.iter().enumerate() {
+            let there = match part.name.as_str() {
+                "road" => !dirt,
+                "dirt" => dirt,
+                "rail" => placed.rails,
+                _ => true,
+            };
+            if there {
+                let standing = self.stand(world, &model, i, place);
+                self.track.push(standing);
+            }
+        }
     }
 
     fn gates(&mut self, world: &mut World, course: &Course) {
-        let half = course.at(0.0).half;
-        let plain = models::arch(half, false);
-        let chequered = models::arch(half, true);
-        let [plain, chequered] = [plain, chequered]
-            .map(|(frame, glow)| [frame, glow].map(|mesh| self.mesh(world, &mesh)));
         let start = course.at(course.spawn() + 3.4);
         let gates = course.gates.iter().map(|gate| gate.frame);
         let finish = course.gates.len();
         for (i, frame) in std::iter::once(start).chain(gates).enumerate() {
-            let ends = i == 0 || i == finish;
-            let [body, glow] = if ends { chequered } else { plain };
+            let (gate, light) = if i == 0 {
+                ("gate.start", "gate.start-light")
+            } else if i == finish {
+                ("gate.finish", "gate.finish-light")
+            } else {
+                ("gate.check", "gate.check-light")
+            };
             let place = standing(&frame);
-            let concrete = self.materials.concrete;
-            self.put(world, instance(body, concrete, place));
-            let mut base = unshadowed(instance(glow, self.materials.glow, place));
-            base.appearance.tint = if ends { Vec3::splat(0.9) } else { ORANGE };
-            let id = self.put(world, base);
-            if !ends {
-                self.arches.push(Arch { glow: id, base });
+            self.put(world, gate, place);
+            let light = self.put(world, light, place);
+            if i > 0 && i < finish {
+                self.track[light].base.appearance.tint = ORANGE;
+                self.lights.push(light);
             }
         }
     }
 
     /// Columns under the road where nothing is in their way.
     fn pylons(&mut self, world: &mut World, course: &Course) {
-        let shaft = models::pylon();
-        let shaft = self.mesh(world, &shaft);
-        let head = models::pylon_head(7.0);
-        let head = self.mesh(world, &head);
         let mut filled: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
         for part in &course.parts {
             for (cell, low, high) in part.cells() {
@@ -355,176 +387,189 @@ impl Stage {
             if below.into_iter().any(|&(low, _)| low < level - 2) {
                 continue;
             }
-            let concrete = self.materials.concrete;
-            let foot = Vec3::new(at.x, -6.0, at.z);
-            let height = at.y - 2.6 + 6.0;
-            let place =
-                Mat4::from_translation(foot) * Mat4::from_scale(Vec3::new(1.0, height, 1.0));
-            self.put(world, instance(shaft, concrete, place));
-            self.put(world, instance(head, concrete, standing(&frame)));
+            let head = standing(&frame);
+            // The column ends inside the head's collar, and is made 4 m high.
+            let top = head.transform_point3(Vec3::NEG_Y * 3.8);
+            let foot = Mat4::from_translation(top.with_y(0.0));
+            let shaft = foot * Mat4::from_scale(Vec3::new(1.0, top.y / 4.0, 1.0));
+            self.put(world, "pylon.head", head);
+            self.put(world, "pylon.shaft", shaft);
+            self.put(world, "pylon.foot", foot);
         }
     }
 
-    fn coast(&mut self, world: &mut World, course: &Course, seed: u32) {
-        let mut dice = Dice::new(seed ^ 0x5ea);
-        let mut taken: HashSet<(i32, i32)> = HashSet::new();
-        let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-        let mut along = 0.0;
-        while along < course.length {
-            let at = vec3(course.at(along).at);
-            let at = Vec2::new(at.x, at.z);
-            (low, high) = (low.min(at), high.max(at));
-            let cell = (at / 32.0).round().as_ivec2();
-            for x in -1..=1 {
-                for y in -1..=1 {
-                    taken.insert((cell.x + x, cell.y + y));
+    /// A board outside every tight bend, looking to who comes.
+    fn signs(&mut self, world: &mut World, course: &Course) {
+        for (placed, &begins) in course.parts.iter().zip(&course.begins) {
+            let (enters, turn) = (course.at(begins), placed.piece().turn);
+            let middle = course.at(begins + placed.piece().length * 0.45);
+            let id = &placed.piece().id;
+            let tight = ["bend-1", "bend-2", "bank-2"]
+                .iter()
+                .any(|bend| id.starts_with(bend));
+            if !tight || middle.up.1 < 0.8 {
+                continue;
+            }
+            let (sign, side) = if turn == 1 {
+                ("sign.right", -1.0)
+            } else {
+                ("sign.left", 1.0)
+            };
+            let out = vec3(middle.at) + vec3(middle.right()) * (side * (middle.half + 3.2));
+            let ahead = vec3(enters.ahead)
+                .with_y(0.0)
+                .lerp(vec3(middle.ahead).with_y(0.0), 0.5);
+            let turned = Quat::from_rotation_arc(Vec3::NEG_Z, ahead.normalize_or(Vec3::NEG_Z));
+            let place = Mat4::from_rotation_translation(turned, out);
+            self.put(world, sign, place);
+        }
+    }
+
+    /// People beside the start and the finish.
+    fn stands(&mut self, world: &mut World, course: &Course, room: &mut Room) {
+        const RADIUS: f32 = 15.0;
+        let finish = course.gates.last().map_or(course.length, |gate| gate.along);
+        for along in [course.spawn() + 4.0, finish] {
+            let frame = course.at(along);
+            for side in [-1.0f32, 1.0] {
+                let out = vec3(frame.right()) * side;
+                let place = (0..5).map(|i| vec3(frame.at) + out * (34.0 + 6.0 * i as f32));
+                let mut place = place.map(|at| Vec2::new(at.x, at.z));
+                if let Some(at) = place.find(|at| room.free(*at, RADIUS)) {
+                    // They look at the road.
+                    self.put(
+                        world,
+                        "stand.seats",
+                        afloat(at, (-out.x).atan2(-out.z), 1.0),
+                    );
+                    room.take(at, RADIUS);
                 }
             }
-            along += 16.0;
         }
-        let middle = (low + high) / 2.0;
-        let reach = ((high - low) / 2.0).length();
-        let free = |at: Vec2, radius: f32| {
-            let cells = (radius / 32.0).ceil() as i32;
-            let cell = (at / 32.0).round().as_ivec2();
-            (-cells..=cells)
-                .all(|x| (-cells..=cells).all(|y| !taken.contains(&(cell.x + x, cell.y + y))))
-        };
-        let concrete = self.materials.concrete;
-        let stacks: Vec<MeshId> = (0..5)
-            .map(|i| self.mesh(world, &models::stack(seed.wrapping_add(i))))
-            .collect();
-        let banks: Vec<MeshId> = (0..3)
-            .map(|i| self.mesh(world, &models::sandbank(seed.wrapping_add(i))))
-            .collect();
+    }
+
+    fn coast(&mut self, world: &mut World, room: &mut Room, seed: u32) {
+        const TAU: f32 = std::f32::consts::TAU;
+        let mut dice = Dice::new(seed ^ 0x5ea);
+        let (middle, reach) = (room.middle, room.reach);
+        // The tall things first, while there is room: a lighthouse and a crane that can be seen from
+        // the track.
+        for (names, radius) in [
+            (&["tower.light", "tower.light-lamp", BANKS[0]][..], 34.0),
+            (&["tower.crane"][..], 26.0),
+        ] {
+            for _ in 0..40 {
+                let at = room.somewhere(&mut dice, reach * 0.4, reach + 160.0);
+                if room.free(at, radius) {
+                    let place = afloat(at, dice.between(0.0, TAU), 1.0);
+                    for name in names {
+                        self.put(world, name, place);
+                    }
+                    room.take(at, radius);
+                    break;
+                }
+            }
+        }
         // Rocks and banks, close to the road and farther out.
-        for i in 0..110u32 {
-            let (from, to) = if i % 2 == 0 {
-                (0.0, reach)
+        for i in 0..150usize {
+            let near = i % 2 == 0;
+            let at = if near {
+                room.somewhere(&mut dice, 0.0, reach)
             } else {
-                (reach * 0.8, reach + 900.0)
+                room.somewhere(&mut dice, reach * 0.8, reach + 900.0)
             };
-            let (turn, far) = (
-                dice.between(0.0, std::f32::consts::TAU),
-                dice.between(from, to),
-            );
-            let at = middle + Vec2::from_angle(turn) * far;
-            let rock = i % 3 != 0;
-            let (radius, tall) = if rock {
-                let tall = dice.between(10.0, 52.0) * if far > reach { 1.5 } else { 1.0 };
-                (tall * dice.between(0.5, 1.1), tall)
-            } else {
-                (dice.between(18.0, 60.0), dice.between(0.5, 1.4))
+            let (name, radius) = match i % 6 {
+                1 | 4 => (BANKS[i / 6 % 2], 36.0),
+                5 if i % 4 == 1 => ("rock.arch", 34.0),
+                _ => {
+                    let rock = i / 2 % 4;
+                    (ROCKS[rock], [13.0, 13.0, 19.0, 31.0][rock])
+                }
             };
-            if !free(at, radius * 0.6) {
-                continue;
+            let scale = dice.between(0.6, 1.3) * if near { 1.0 } else { 1.5 };
+            if room.free(at, radius * scale) {
+                self.put(world, name, afloat(at, dice.between(0.0, TAU), scale));
+                room.take(at, radius * scale * 0.7);
             }
-            let spin = Quat::from_rotation_y(dice.between(0.0, 6.0));
-            let (mesh, foot) = if rock {
-                (stacks[(i / 3) as usize % stacks.len()], -2.0)
-            } else {
-                (banks[(i / 3) as usize % banks.len()], -0.4)
-            };
-            let scale = Vec3::new(radius, tall, radius * dice.between(0.7, 1.2));
-            let place = Vec3::new(at.x, foot, at.y);
-            let place = Mat4::from_scale_rotation_translation(scale, spin, place);
-            self.put(world, instance(mesh, concrete, place));
         }
-        // One lighthouse on a rock where it can be seen from the track.
-        for _ in 0..12 {
-            let turn = dice.between(0.0, std::f32::consts::TAU);
-            let at = middle + Vec2::from_angle(turn) * (reach * 0.7 + dice.between(40.0, 160.0));
-            if !free(at, 24.0) {
-                continue;
+        for i in 0..36 {
+            let (name, radius) = if i % 3 == 0 {
+                ("sea.boat", 9.0)
+            } else {
+                ("sea.buoy", 2.0)
+            };
+            let at = room.somewhere(&mut dice, 0.0, reach + 120.0);
+            if room.free(at, radius) {
+                self.put(world, name, afloat(at, dice.between(0.0, TAU), 1.0));
             }
-            let (tower, lamp) = models::lighthouse();
-            let [tower, lamp] = [tower, lamp].map(|mesh| self.mesh(world, &mesh));
-            let rock = Mat4::from_scale_rotation_translation(
-                Vec3::new(34.0, 12.0, 30.0),
-                Quat::IDENTITY,
-                Vec3::new(at.x, -2.0, at.y),
-            );
-            self.put(world, instance(stacks[0], concrete, rock));
-            let foot = Mat4::from_translation(Vec3::new(at.x, 9.0, at.y));
-            self.put(world, instance(tower, concrete, foot));
-            let glow = self.materials.glow;
-            self.put(world, unshadowed(instance(lamp, glow, foot)));
-            break;
         }
         // A row of turbines out at sea.
-        let (tower, blades) = models::turbine();
-        let [tower, blades] = [tower, blades].map(|mesh| self.mesh(world, &mesh));
-        let row = dice.between(0.0, std::f32::consts::TAU);
+        let row = dice.between(0.0, TAU);
         let way = Vec2::from_angle(row + 1.4);
+        let rotor = self.kit.get("wind.rotor");
         for i in 0..7 {
             let at =
                 middle + Vec2::from_angle(row) * (reach + 420.0) + way * (i as f32 - 3.0) * 260.0;
-            let turned =
-                Mat4::from_translation(Vec3::new(at.x, 0.0, at.y)) * Mat4::from_rotation_y(0.6);
-            self.put(world, instance(tower, concrete, turned));
-            let hub = turned * Mat4::from_translation(Vec3::Y * models::HUB + Vec3::NEG_Z * 2.0);
-            let base = instance(blades, concrete, hub);
-            self.rotors
-                .push((world.add_instance(base), base, hub, dice.between(0.0, 6.0)));
+            let tower = afloat(at, 0.6, 1.0);
+            self.put(world, "wind.tower", tower);
+            let hub = tower * Mat4::from_translation(self.kit.hub);
+            let standing = self.stand(world, &rotor, 0, hub);
+            let phase = dice.between(0.0, TAU);
+            self.rotors.push(Rotor {
+                standing,
+                hub,
+                phase,
+            });
         }
         // Land far away.
-        for i in 0..6 {
-            let mesh = models::headland(seed.wrapping_add(i));
-            let mesh = self.mesh(world, &mesh);
+        for i in 0..6usize {
             let turn = i as f32 * 1.05 + dice.between(-0.3, 0.3);
-            let far = dice.between(2300.0, 3400.0);
-            let at = Vec3::new(
-                middle.x + turn.sin() * far,
-                0.0,
-                middle.y + turn.cos() * far,
-            );
-            let size = Vec3::new(
-                dice.between(1500.0, 2600.0),
-                dice.between(90.0, 260.0),
-                1200.0,
-            );
-            let turned = Quat::from_rotation_y(turn + std::f32::consts::PI);
-            let place = Mat4::from_scale_rotation_translation(size, turned, at);
-            self.put(world, unshadowed(instance(mesh, concrete, place)));
+            let far = dice.between(2300.0, 3000.0);
+            let at = middle + Vec2::new(turn.sin(), turn.cos()) * far;
+            let scale = dice.between(0.9, 1.4);
+            let place = afloat(at, turn + std::f32::consts::PI, scale);
+            let first = self.put(world, HEADS[i % 2], place);
+            self.track[first].base.shadow = ShadowCasting::NONE;
         }
     }
 
-    /// Lets the arches show which checkpoints were passed.
-    pub fn passed(&mut self, world: &mut World, count: usize) {
-        for (i, arch) in self.arches.iter_mut().enumerate() {
+    /// Lets the gates show which checkpoints were passed.
+    pub fn passed(&mut self, count: usize) {
+        for (i, &light) in self.lights.iter().enumerate() {
             let tint = if i < count { TEAL * 1.3 } else { ORANGE };
-            if arch.base.appearance.tint == tint {
-                continue;
+            let light = &mut self.track[light];
+            if light.base.appearance.tint != tint {
+                light.base.appearance.tint = tint;
+                // No level is this one: it is set anew when it is shown next.
+                light.level = usize::MAX;
             }
-            arch.base.appearance.tint = tint;
-            for (id, base) in &mut self.track {
-                if *id == arch.glow {
-                    base.appearance.tint = tint;
-                }
-            }
-            let mut turned = arch.base;
-            turned.world_from_local = self.tilt * turned.world_from_local;
-            world.set_instance(arch.glow, turned);
         }
     }
 
     /// Everything that moves, seen from `eye` in a world turned by `tilt`. The first car is the
-    /// player's; the others are ghosts and see-through.
+    /// player's.
     pub fn show(
         &mut self,
         world: &mut World,
-        cars: &[(Shown, Vec3, bool)],
-        eye: Vec3,
+        cars: &[(Shown, Coat)],
+        (eye, fov): (Vec3, f32),
         tilt: Mat4,
         time: f32,
     ) {
-        if tilt != self.tilt {
-            self.tilt = tilt;
-            for (id, base) in &self.track {
-                let mut turned = *base;
-                turned.world_from_local = tilt * base.world_from_local;
-                world.set_instance(*id, turned);
+        let turned = tilt != self.tilt;
+        self.tilt = tilt;
+        for standing in &mut self.track {
+            let before = standing.level;
+            let seen = standing.seen(eye, fov, tilt);
+            if turned || standing.level != before {
+                world.set_instance(standing.id, seen);
             }
+        }
+        for rotor in &mut self.rotors {
+            let turn = Mat4::from_rotation_z(-0.9 * time - rotor.phase);
+            rotor.standing.base.world_from_local = rotor.hub * turn;
+            let seen = rotor.standing.seen(eye, fov, tilt);
+            world.set_instance(rotor.standing.id, seen);
         }
         let under = Vec3::new(
             (eye.x / 64.0).round() * 64.0,
@@ -539,59 +584,62 @@ impl Stage {
             moved.world_from_local = tilt * Mat4::from_translation(at) * base.world_from_local;
             world.set_instance(*id, moved);
         }
-        for (id, base, hub, phase) in &self.rotors {
-            let mut turned = *base;
-            turned.world_from_local = tilt * *hub * Mat4::from_rotation_z(-0.9 * time - phase);
-            world.set_instance(*id, turned);
-        }
         while self.cars.len() > cars.len() {
-            for id in self.cars.pop().expect("a car").parts {
+            for id in self.cars.pop().expect("a car") {
                 world.remove_instance(id);
             }
         }
-        for (i, (shown, paint, ghost)) in cars.iter().enumerate() {
+        for (i, (shown, coat)) in cars.iter().enumerate() {
+            let distance = shown.at.distance(eye);
             // A ghost is there to be chased: it fades where it would hide the player's car or fill
             // the view.
             let near = shown.at.distance(cars[0].0.at) / 5.0;
-            let near = near.min((shown.at.distance(eye) - 3.0) / 6.0);
-            let whole = if *ghost {
-                0.42 * near.clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let parts = self.car_parts(shown, *paint, whole, tilt);
-            if let Some(body) = self.cars.get(i) {
-                for (id, part) in body.parts.iter().zip(parts) {
+            let near = near.min((distance - 3.0) / 6.0).clamp(0.0, 1.0);
+            let parts = self.car_parts(shown, *coat, near, (distance, fov), tilt);
+            if let Some(car) = self.cars.get(i) {
+                for (id, part) in car.iter().zip(parts) {
                     world.set_instance(*id, part);
                 }
             } else {
                 let parts = parts.into_iter().map(|part| world.add_instance(part));
-                let parts = parts.collect();
-                self.cars.push(CarBody { parts });
+                self.cars.push(parts.collect());
             }
         }
     }
 
-    fn car_parts(&self, shown: &Shown, paint: Vec3, whole: f32, tilt: Mat4) -> Vec<Instance> {
+    fn car_parts(
+        &self,
+        shown: &Shown,
+        coat: Coat,
+        near: f32,
+        (distance, fov): (f32, f32),
+        tilt: Mat4,
+    ) -> Vec<Instance> {
+        let mesh = |model: &Model| model.parts[0].meshes[model.level(distance, 1.0, fov)];
         let body = tilt * Mat4::from_rotation_translation(shown.turn, shown.at);
+        let (skin, tint) = match coat {
+            Coat::Skin(skin) => (skin, Vec3::ONE),
+            Coat::Ghost(tint) => (kit::PALE, tint),
+        };
+        let light = mesh(&self.kit.get("car.light"));
         let mut parts = vec![
-            instance(self.car.paint, self.materials.paint, body),
-            instance(self.car.trim, self.materials.rubber, body),
-            instance(self.car.lights, self.materials.glow, body),
+            instance(mesh(&self.kit.body(skin)), self.kit.lit, body),
+            unshadowed(instance(light, self.kit.glow, body)),
         ];
-        parts[0].appearance.tint = paint;
+        parts[0].appearance.tint = tint;
+        let wheel = mesh(&self.kit.get("car.wheel"));
         for (i, &(lift, turned)) in shown.wheels.iter().enumerate() {
             let hub = build::hub(i);
             let steer = if i < 2 { -shown.steer } else { 0.0 };
             let turn = Quat::from_euler(EulerRot::YXZ, steer, -turned, 0.0);
             let at = vec3(hub) + Vec3::Y * lift;
             let place = body * Mat4::from_rotation_translation(turn, at);
-            parts.push(instance(self.car.wheel, self.materials.rubber, place));
+            parts.push(instance(wheel, self.kit.lit, place));
         }
-        if whole < 1.0 {
+        if let Coat::Ghost(_) = coat {
             for part in &mut parts {
                 part.shadow = ShadowCasting::NONE;
-                part.appearance.fade = whole;
+                part.appearance.fade = 0.42 * near;
             }
         }
         parts

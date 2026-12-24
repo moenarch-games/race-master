@@ -31,7 +31,7 @@ are listed as open.
 
 ### Tracks
 
-- **Which pieces, on what grid?** Now: 43 pieces on 32 m cells and 4 m levels, the road 14 m wide.
+- **Which pieces, on what grid?** Now: 42 pieces on 32 m cells and 4 m levels, the road 14 m wide.
   *Recommended:* after the editor, by what people miss; half loops and pieces that leave a wall upwards
   first.
 - **Which surfaces?** Now: tarmac and dirt. *Recommended:* ice next, it asks for other driving than both;
@@ -42,8 +42,12 @@ are listed as open.
 
 ### Look
 
+- **Are the models as the owner wants them?** Now: the kit as built, reviewed by its maker only: a
+  bodied open-wheeler in five skins, orange and white rails, sandstone rocks
+  ([review pictures](https://github.com/moritzbrantner/asset-tooling/tree/main/review/stunt-track-kit)).
+  *Recommended:* the owner looks at the car and one bend and says what to change; both are one recipe.
 - **Where does it take place?** Now: roads on slender pylons over a shallow sea, with sandbanks, rocks,
-  a lighthouse and wind turbines. *Recommended:* keep; it is bright, nothing hides the road, and it
+  boats, a lighthouse, a crane, seats for a crowd and wind turbines. *Recommended:* keep; it is bright, nothing hides the road, and it
   belongs to no other game.
 - **Which views?** Now: a chase camera that turns over with the car in loops, and one from the bonnet.
   *Recommended:* add a free camera for watching ghosts together with replays.
@@ -72,7 +76,12 @@ Not the owner's decisions; written down so that they can be questioned.
   ([physics-engine#660](https://github.com/moritzbrantner/physics-engine/issues/660)), and a wheel that
   rolls over triangles feels each edge at 300 km/h. A ray that stands on the road's smooth curve feels
   none. The body still is a rigid body in the engine.
-- **The kit's models live in asset-tooling** like the sister games' kits. Pieces are described once, there.
+- **The models live in asset-tooling**, like the sister games' kits, as the release `stunt-track-kit`. The
+  owner asked for Blender, not for that place. Each piece is described once, there: the drawn road, the
+  joins and what the wheels stand on all come from the same frames, and a test compares them with the
+  simulation's `pieces.json`.
+- **No game without the kit.** The first version drew stand-ins made in code. They went when the kit
+  came: two looks to keep alike are worse than a script that must run once.
 
 ## What the engines lack
 
@@ -84,3 +93,5 @@ Worked around here; the workarounds go when the issues are closed.
   ([render-engine#690](https://github.com/moritzbrantner/render-engine/issues/690)).
 - A playing sound's pitch cannot follow the engine, which is a row of 14 tones instead
   ([game-audio#28](https://github.com/moritzbrantner/game-audio/issues/28)).
+- A kit's parts do not say which node they come from, so the client reads their names itself
+  ([render-engine#692](https://github.com/moritzbrantner/render-engine/issues/692)).
