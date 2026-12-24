@@ -1,0 +1,172 @@
+//! The window (or the page's canvas): it feeds the pointer and keys to the [`Game`] and
+//! draws a frame whenever the display wants one.
+
+use crate::audio::Sounds;
+use crate::game::{Game, Options};
+use crate::gpu::Gpu;
+use render_engine::glam::Vec2;
+use std::sync::Arc;
+use web_time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::keyboard::PhysicalKey;
+use winit::window::{Window, WindowId};
+
+pub type GpuReady = Result<Gpu, String>;
+
+pub struct App {
+    proxy: EventLoopProxy<GpuReady>,
+    window: Option<Arc<Window>>,
+    /// The GPU comes later in a browser.
+    playing: Option<(Gpu, Game)>,
+    options: Options,
+    pointer: Vec2,
+    last: Option<Instant>,
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn point(at: PhysicalPosition<f64>) -> Vec2 {
+    Vec2::new(at.x as f32, at.y as f32)
+}
+
+impl App {
+    pub fn new(proxy: EventLoopProxy<GpuReady>, options: Options) -> Self {
+        Self {
+            proxy,
+            window: None,
+            playing: None,
+            options,
+            pointer: Vec2::ZERO,
+            last: None,
+        }
+    }
+
+    fn draw(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(window), Some((gpu, game))) = (&self.window, &mut self.playing) else {
+            return;
+        };
+        let size = window.inner_size();
+        if (size.width, size.height) != gpu.size() {
+            gpu.resize(size.width, size.height);
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        game.set_density(window.scale_factor() as f32);
+        let now = Instant::now();
+        let seconds = self
+            .last
+            .replace(now)
+            .map_or(0.0, |last| (now - last).as_secs_f32().min(game.catch_up()));
+        game.play(gpu, seconds);
+        if let Err(error) = game.draw(gpu) {
+            crate::fail(&error);
+            event_loop.exit();
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        crate::web::publish(&game.state(gpu.renderer()));
+        window.request_redraw();
+    }
+
+    fn button(&mut self, button: MouseButton) {
+        if let Some((_, game)) = &mut self.playing {
+            game.unlock_sound();
+            if button == MouseButton::Left {
+                game.press(self.pointer);
+            }
+        }
+    }
+}
+
+impl ApplicationHandler<GpuReady> for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let attributes = Window::default_attributes()
+            .with_title(crate::NAME)
+            .with_inner_size(LogicalSize::new(1280, 720));
+        #[cfg(target_arch = "wasm32")]
+        let attributes = {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            // The page's style sizes the canvas.
+            Window::default_attributes().with_append(true)
+        };
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                crate::fail(&format!("no window: {error}"));
+                event_loop.exit();
+                return;
+            }
+        };
+        self.window = Some(window.clone());
+        let proxy = self.proxy.clone();
+        let create = async move {
+            let _ = proxy.send_event(Gpu::new(window).await);
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        pollster::block_on(create);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(create);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, gpu: GpuReady) {
+        match gpu {
+            Ok(mut gpu) => {
+                let game = Game::new(&mut gpu, self.options.clone(), Some(Sounds::new()), true);
+                gpu.warm_up();
+                self.playing = Some((gpu, game));
+                #[cfg(target_arch = "wasm32")]
+                crate::web::ready();
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
+            Err(error) => {
+                crate::fail(&error);
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::RedrawRequested => self.draw(event_loop),
+            WindowEvent::MouseInput {
+                button,
+                state: ElementState::Pressed,
+                ..
+            } => self.button(button),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = point(position);
+                if let Some((_, game)) = &mut self.playing {
+                    game.point(self.pointer);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let (Some((_, game)), PhysicalKey::Code(code)) =
+                    (&mut self.playing, event.physical_key)
+                {
+                    let down = event.state.is_pressed();
+                    if down {
+                        game.unlock_sound();
+                        if !event.repeat && game.type_key(code) {
+                            return;
+                        }
+                    }
+                    game.controls().key(code, down, event.repeat);
+                }
+            }
+            WindowEvent::Focused(false) => {
+                if let Some((_, game)) = &mut self.playing {
+                    game.controls().release_all();
+                }
+            }
+            _ => {}
+        }
+    }
+}

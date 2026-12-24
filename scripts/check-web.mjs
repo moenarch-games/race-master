@@ -1,0 +1,137 @@
+// Opens the built page (or --url) in headless Chromium, drives off by the keyboard, starts over, goes
+// to another view and through the menu, then lets the machine driver bring a track to the finish, and
+// saves pictures.
+//
+//   scripts/build-web.sh && node scripts/check-web.mjs OUT [--url URL] [--renderer webgl2]
+//
+// Needs Playwright: `npm install --no-save playwright`, or its path in PLAYWRIGHT. Chromium draws
+// with its software renderer, a second or more a frame: this takes some minutes and shows that the
+// page loads, draws and plays, not how fast. The page is told to play as many ticks a frame as the
+// frame took, and a step fails when the clock stands still or has run long past when the step should
+// have come, never because the machine is slow.
+import { createServer } from "node:http";
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+
+const { chromium } = await import(process.env.PLAYWRIGHT ?? "playwright");
+const [out, ...rest] = process.argv.slice(2);
+const option = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+if (!out) {
+  console.error("usage: node scripts/check-web.mjs OUT [--url URL] [--renderer webgl2]");
+  process.exit(2);
+}
+await mkdir(out, { recursive: true });
+
+const root = path.resolve(import.meta.dirname, "../web/dist");
+const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+const server = createServer(async (request, response) => {
+  const name = new URL(request.url, "http://localhost").pathname;
+  const file = path.join(root, name === "/" ? "index.html" : name);
+  const body = file.startsWith(root + path.sep) && (await readFile(file).catch(() => null));
+  if (!body) return response.writeHead(404).end();
+  response.writeHead(200, { "content-type": types[path.extname(file)] ?? "application/octet-stream" });
+  response.end(body);
+});
+let url = option("--url");
+if (!url) {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  url = `http://127.0.0.1:${server.address().port}/`;
+}
+const base = `${url}?renderer=${option("--renderer") ?? "webgl2"}&catchup=5`;
+
+const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+const problems = [];
+page.on("console", (m) => {
+  console.log(`[${m.type()}] ${m.text()}`);
+  if (m.type() === "error") problems.push(m.text());
+});
+page.on("pageerror", (error) => {
+  if (!String(error).includes("Using exceptions for control flow")) problems.push(String(error));
+});
+page.on("requestfailed", (request) => problems.push(`failed: ${request.url()}`));
+page.on("response", (r) => r.status() >= 400 && problems.push(`${r.status()}: ${r.url()}`));
+
+const state = () => page.evaluate(() => JSON.parse(window.game ?? "null"));
+// Waits for `test`: `STILL` is how long the page may show no new state.
+const STILL = 180_000;
+const until = async (what, test, most = 600_000) => {
+  const from = Date.now();
+  let [last, moved] = ["", Date.now()];
+  for (;;) {
+    const now = await state().catch(() => null);
+    if (now && test(now)) return now;
+    const seen = JSON.stringify([now?.ticks, now?.preparing, now?.frame_ms]);
+    if (now && seen !== last) [last, moved] = [seen, Date.now()];
+    const failed = await page.locator("body[data-failed] #note").textContent({ timeout: 100 }).catch(() => null);
+    if (failed) throw new Error(failed);
+    const describe = () => `${what}; ${JSON.stringify({ ...now, buttons: undefined })}`;
+    if (Date.now() - moved > STILL) throw new Error(`the page stands still: ${describe()}`);
+    if (Date.now() - from > most) throw new Error(`did not come: ${describe()}`);
+    await page.waitForTimeout(100);
+  }
+};
+const picture = (name) => page.screenshot({ path: path.join(out, `${name}.png`), timeout: 120_000 });
+const press = async (button) => {
+  const at = (await until(`the button ${button}`, (s) => s.buttons[button])).buttons[button];
+  await page.mouse.click(...at, { delay: 20 });
+};
+const told = (s) => JSON.stringify({ ...s, buttons: undefined, code: undefined });
+
+try {
+  const start = Date.now();
+  await page.goto(base);
+  const loaded = await until("the start line", (s) => s.track && s.preparing === null);
+  console.log(`on the start line after ${Date.now() - start} ms:`, told(loaded));
+  await picture("start");
+  if (loaded.started || loaded.ticks !== 0) throw new Error("the clock runs before the start");
+
+  // The first stretch, by the keyboard.
+  await page.keyboard.down("ArrowUp");
+  const off = await until("driving off", (s) => s.started && s.speed > 25);
+  await page.keyboard.down("ArrowRight");
+  await until("steering", (s) => s.ticks > off.ticks + 20);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.press("KeyC", { delay: 20 });
+  const driven = await until("the other view", (s) => s.camera === "bonnet");
+  console.log("driving:", told(driven));
+  await page.keyboard.up("ArrowUp");
+  await picture("driving");
+  await page.keyboard.press("KeyR", { delay: 20 });
+  await until("the start line again", (s) => !s.started && s.ticks === 0);
+  await page.keyboard.press("KeyC", { delay: 20 });
+
+  // The menu, and another track of the series.
+  await page.keyboard.press("Escape", { delay: 20 });
+  await until("the menu", (s) => s.menu === "Tracks");
+  await picture("menu");
+  await press("Series(1)");
+  const second = await until("the second track", (s) => s.track !== loaded.track && s.preparing === null);
+  if (!page.url().includes("track=2")) throw new Error(`the address is ${page.url()}`);
+  console.log("the second track:", told(second));
+
+  // A whole run by the machine driver, by the same controls as a player's.
+  await page.goto(`${base}&track=1&drive=gold`);
+  const done = await until("the finish", (s) => s.finished !== null && s.finished !== undefined);
+  console.log("finished:", told(done));
+  await picture("finish");
+  if (done.finished !== done.medals[2]) throw new Error(`gold drives ${done.medals[2]}, here ${done.finished}`);
+  if (done.medal !== 3) throw new Error(`medal ${done.medal}`);
+
+  // A track from a seed.
+  await page.goto(`${base}&seed=4711&level=2`);
+  const seed = await until("a track from a seed", (s) => s.track && s.preparing === null);
+  console.log("from a seed:", told(seed));
+  await picture("seed");
+} catch (error) {
+  problems.push(String(error));
+  await picture("failed").catch(() => {});
+} finally {
+  await browser.close();
+  server.close();
+}
+if (problems.length) {
+  console.error("problems:\n" + problems.join("\n"));
+  process.exit(1);
+}
+console.log("ok");
