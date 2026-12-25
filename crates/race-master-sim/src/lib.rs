@@ -2,10 +2,12 @@
 
 pub mod car;
 pub mod driver;
+pub mod edit;
 pub mod generate;
 pub mod ground;
 pub mod hash;
 pub mod math;
+pub mod medals;
 pub mod piece;
 pub mod proving;
 pub mod replay;

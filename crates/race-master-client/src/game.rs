@@ -886,7 +886,7 @@ impl Game {
             split: self
                 .split
                 .map(|(split, left)| (split, (left * 2.0).min(1.0))),
-            checkpoints: run.map_or((0, 0), |run| (run.splits.len(), run.course.gates.len() - 1)),
+            checkpoints: run.map_or((0, 0), |run| (run.splits.len(), run.course.checkpoints())),
             speed: self
                 .player
                 .as_ref()

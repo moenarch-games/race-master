@@ -8,7 +8,7 @@ use crate::car::{Car, Controls, Motion, build};
 use crate::ground::{Road, build as lay};
 use crate::hash::Hasher;
 use crate::math::{Quaternion, Vector, facing};
-use crate::piece::{Frame, GATE};
+use crate::piece::{Frame, GATE, Role};
 use crate::track::Course;
 use crate::{STEP, STEPS, TICK, physics};
 use physics_engine::approximate::World;
@@ -57,6 +57,8 @@ pub struct Run {
     farthest: f32,
     back: Back,
     airborne: f32,
+    /// Whether it began at the start line; only then its time counts.
+    whole: bool,
 }
 
 fn standing(frame: &Frame) -> (Vector, Quaternion) {
@@ -72,11 +74,27 @@ impl Run {
     /// If the physics does not take the track, which it does for every piece.
     #[must_use]
     pub fn new(course: Arc<Course>) -> Self {
+        let whole = course.parts[0].piece().role == Role::Start;
+        let mut run = Self::from(Arc::clone(&course), course.spawn(), 0.0);
+        run.whole = whole;
+        run
+    }
+
+    /// Puts a car down at `along`, to try a place: when it accelerates it has `speed` at once. The
+    /// checkpoints before that place count as passed, and the run is none that a time comes from.
+    ///
+    /// # Panics
+    ///
+    /// If the physics does not take the track, which it does for every piece.
+    #[must_use]
+    pub fn from(course: Arc<Course>, along: f32, speed: f32) -> Self {
         let mut world = physics();
         lay(&mut world, &course).expect("pieces the physics takes");
-        let frame = course.at(course.spawn());
+        let frame = course.at(along);
         let (at, turned) = standing(&frame);
         let car = Car::new(&mut world, 1, at, turned, frame.along).expect("a car");
+        let passed = course.gates[..course.checkpoints()].iter();
+        let passed = passed.take_while(|gate| gate.along <= along).count();
         let mut run = Self {
             road: Road(Arc::clone(&course)),
             course,
@@ -84,11 +102,12 @@ impl Run {
             car,
             started: false,
             ticks: 0,
-            splits: Vec::new(),
+            splits: vec![0; passed],
             finished: None,
             farthest: 0.0,
-            back: Back { frame, speed: 0.0 },
+            back: Back { frame, speed },
             airborne: 0.0,
+            whole: false,
         };
         // Down on its springs.
         for _ in 0..STEPS * 100 {
@@ -107,6 +126,12 @@ impl Run {
     #[must_use]
     pub fn ticks_driven(&self) -> u32 {
         self.ticks
+    }
+
+    /// Whether it began at the start line.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        self.whole
     }
 
     #[must_use]
@@ -159,6 +184,9 @@ impl Run {
             }
             self.started = true;
             events.push(Event::Go);
+            if self.back.speed > 0.0 {
+                self.set(self.back);
+            }
         }
         self.ticks += 1;
         if self.finished.is_some() {
@@ -201,7 +229,7 @@ impl Run {
     }
 
     fn gates(&mut self, before: Vector, motion: &Motion, events: &mut Vec<Event>) {
-        let checkpoints = self.course.gates.len() - 1;
+        let checkpoints = self.course.checkpoints();
         let next = self.splits.len();
         let crosses = |frame: &Frame| {
             let (from, to) = (before - frame.at, motion.position - frame.at);
@@ -223,7 +251,11 @@ impl Run {
             };
             events.push(Event::Split(next, self.ticks));
         }
-        if crosses(&self.course.gates[checkpoints].frame) {
+        if self
+            .course
+            .finish()
+            .is_some_and(|gate| crosses(&gate.frame))
+        {
             let missing = checkpoints - self.splits.len();
             if missing == 0 {
                 self.finished = Some(self.ticks);

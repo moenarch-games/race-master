@@ -375,6 +375,12 @@ impl Line {
         Some(i as f32 * SPACING)
     }
 
+    /// How fast the car will be at `along`.
+    #[must_use]
+    pub fn expected(&self, along: f32) -> f32 {
+        self.places[self.at(along).0].expected
+    }
+
     /// Seconds to `along` as expected.
     #[must_use]
     pub fn time(&self) -> f32 {

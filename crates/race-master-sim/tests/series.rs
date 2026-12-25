@@ -55,6 +55,34 @@ fn the_series_is_ten_different_tracks_that_can_be_sent_as_text() {
     assert_eq!(prints.len(), SERIES.len());
     for entry in SERIES.iter() {
         let track = entry.track();
-        assert_eq!(Track::from_text(&track.to_text()), Some(track));
+        assert_eq!(Track::from_text(&track.to_text()), Ok(track));
+    }
+}
+
+/// Texts of tracks as the versions before wrote them. They must open for ever: add one with every
+/// change of the text, and never change one.
+const OLD: [(&str, usize, usize, u64); 2] = [
+    // Milestone 1: the road alone.
+    (
+        "t1g02000040000010d0cjg60g41r1g6a8408fj0883hc9070g80c2h00wa182051g00g0mj",
+        31,
+        0,
+        9_883_416_739_115_740_062,
+    ),
+    // Milestone 2: a piece that stands apart, and things around it.
+    (
+        "t1g0200006000004gnkw7jj00903szy8aj.s1181yszr900200880z808m",
+        5,
+        2,
+        17_991_827_194_981_982_285,
+    ),
+];
+
+#[test]
+fn tracks_of_older_versions_still_open() {
+    for (text, parts, scenery, print) in OLD {
+        let track = Track::from_text(text).unwrap_or_else(|why| panic!("{text}: {why:?}"));
+        let now = (track.parts.len(), track.scenery.len(), track.fingerprint());
+        assert_eq!(now, (parts, scenery, print), "{text}");
     }
 }

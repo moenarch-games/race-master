@@ -52,9 +52,11 @@ pub fn clock(ticks: u32) -> String {
 }
 
 impl Recording {
-    /// The recording of a finished `run` on `track` that was driven by `controls`.
+    /// The recording of a `run` on `track` that was driven by `controls` from the start to the
+    /// finish.
     #[must_use]
     pub fn of(run: &Run, track: &Track, controls: Vec<Controls>) -> Option<Self> {
+        run.whole().then_some(())?;
         Some(Self {
             track: track.fingerprint(),
             controls,

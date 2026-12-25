@@ -4,7 +4,7 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 
 ## Boundaries
 
-- `race-master-sim` owns the game: the pieces (`piece`, from `pieces.json`), tracks as data with their check and text form (`track`), what wheels and body feel of them (`ground`), the car (`car`, `tyre`, `surface`), a run with its checkpoints and clock (`run`), stored runs (`replay`), the machine driver (`driver`), tracks from seeds (`generate`) and the ten that come with the game (`series`). It draws nothing and reads no input.
+- `race-master-sim` owns the game: the pieces (`piece`, from `pieces.json`), tracks as data with their check and text form (`track`), what wheels and body feel of them (`ground`), the car (`car`, `tyre`, `surface`), a run with its checkpoints and clock (`run`), stored runs (`replay`), the machine driver (`driver`), tracks from seeds (`generate`) and the ten that come with the game (`series`); and building: edits that can be taken back (`edit`) and the medal times of any track (`medals`). It draws nothing and reads no input.
 - `race-master-client` shows it, natively and as the page: `game` turns input into `Controls` and ticks into pictures, `prepare` gets a track ready in slices, `stage` draws the track, the coast and the cars with the models of `kit`, `camera` has the views, `hud` everything written, `records` the best runs, `gpu` is render-engine on a window, a canvas or offscreen. It never changes the simulation except through `Controls`.
 - The game's name is `NAME` in the client's `lib.rs`; the page, the crates and the storage keys carry it too, nothing else.
 - `web/` is the page and `web/webgl.js` the WebGL 2 fallback on render-engine's mirror. Its JavaScript archive is pinned in `scripts/fetch-webgl.sh` and has to match the render-engine commit in `Cargo.toml`.
@@ -14,7 +14,9 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 
 ## Tracks
 
-- A `Track` is a list of `Placed` pieces: which, where on the grid, tarmac or dirt, rails or none. Order does not matter: `Track::check` finds the way from the start and names every fault. An editor needs nothing else, and generated and handmade tracks pass the same check.
+- A `Track` is a list of `Placed` pieces: which, where on the grid, tarmac or dirt, rails or none. Order does not matter: `Track::check` finds the way from the start and names every fault. Generated and handmade tracks pass the same check; there is no second rule book, in the editor either. What stands around it (`Prop`) is data too, but not part of the fingerprint that times belong to.
+- `edit::Draft` is a track being built. The road has one operation, some pieces go and others come (`Edit::Road`), and each is undone exactly. `Track::stretch` and `Run::from` drive a piece of an unfinished one, `generate::Stretch` lays figures on at its open end.
+- A stored track opens for ever: the numbers of pieces and props, the grid and the text's sections (`t1` road, `s1` scenery) never change. New sections get new names, new pieces and props go to the end, and `tests/series.rs` keeps texts of every version. A piece that changes its shape leaves old tracks with faults that the check names, not unreadable.
 - A piece is a road swept along `frames` in its own space: way ahead, up, half width. The drawn mesh, the wheels' ground, the body's collision, the cells it fills and its joins all come from them. Pieces join when their `Join`s agree; at a join the road is always level across and `HALF` wide.
 - Wheels are rays, not bodies. The ray finds the piece with physics-engine, then stands on the smooth curve through the frames, not on the triangle: that is why no seam and no facet is felt at 300 km/h. The body's corners feel the same curve; solid blocks and cars' boxes are the engine's.
 - `Generator` lays figures, then three `Attempt`s drive the track. Where one falls, the track is cut back and grows on in another way. No track reaches a player that they did not finish.
@@ -41,4 +43,5 @@ Tools for looking at a result, started with `heavy` here:
 
 - `cargo run --release -p race-master-sim --example handling` after a change to the car: the table of `docs/handling.md`. `-- joins` drives every pair of pieces that can adjoin and lists what goes wrong.
 - `cargo run --release -p race-master-sim --example tracks -- sweep 100` after a change to pieces, car, driver or generator: how many seeds come out, why tracks were cut, times and pieces. `-- show SEED LEVEL` prints one track, `-- drive SEED LEVEL SKILL` one run second by second.
+- `cargo run --release -p race-master-sim --example editing`: how long an edit, its check and the switch to driving take on the longest track.
 - `cargo run --release -p race-master-client -- --track 3 --drive gold --frames 900 --screenshot out.png` after a visual change, and look at the picture. A frame is a tick; `--every N` writes more of them, `--view over` shows the whole track. Without a GPU set `WGPU_FORCE_FALLBACK_ADAPTER=1` (lavapipe).

@@ -14,8 +14,7 @@ use crate::piece::{Join, PIECES, Piece};
 use crate::replay::{Attempt, Recording, Trouble};
 use crate::run::Run;
 use crate::surface::Surface;
-use crate::track::{Builder, Course, HIGHEST, LOWEST, Placed, Track};
-use std::collections::HashMap;
+use crate::track::{Builder, Course, FARTHEST, HIGHEST, LOWEST, MOST_PIECES, Placed, Site, Track};
 use std::sync::Arc;
 
 /// Raised by every change that makes another track of the same seed.
@@ -266,6 +265,8 @@ pub struct Generator {
     /// Where each figure began, and which it is.
     figures: Vec<(usize, usize)>,
     dirt: bool,
+    /// How far from the middle of the grid it may go, in half cells.
+    reach: i32,
     stage: Stage,
     runs: Vec<Recording>,
     pub cuts: Cuts,
@@ -309,6 +310,7 @@ impl Generator {
             parts: start.track.parts,
             figures: Vec::new(),
             dirt: false,
+            reach: REACH,
             stage: Stage::Laying,
             runs: Vec::new(),
             cuts: Vec::new(),
@@ -372,12 +374,17 @@ impl Generator {
         }
     }
 
-    fn lay(&mut self) {
-        let mut length: f32 = self.parts.iter().map(|p| p.piece().length).sum();
+    fn site(&self) -> Site {
         let mut site = Site::default();
         for part in &self.parts {
-            site.fill(part);
+            site.fill(part, 0);
         }
+        site
+    }
+
+    fn lay(&mut self) {
+        let mut length: f32 = self.parts.iter().map(|p| p.piece().length).sum();
+        let mut site = self.site();
         while length < self.length - RUN_OUT {
             if !self.figure(&mut site) {
                 self.cut(self.parts.len() - 1, Cut::NoRoom);
@@ -394,6 +401,7 @@ impl Generator {
         }
         let track = Track {
             parts: self.parts.clone(),
+            ..Track::default()
         };
         self.parts.truncate(self.parts.len() - 2);
         let course = match track.check() {
@@ -564,14 +572,14 @@ impl Generator {
             };
             let part = builder.push(Piece::number(&id).expect("a piece of the kit"));
             let out = part.exit();
-            fits = site.free(&part)
+            fits = free(site, &part)
                 && (LOWEST..=HIGHEST - 2).contains(&out.level)
-                && out.x.abs() <= REACH
-                && out.z.abs() <= REACH;
+                && out.x.abs() <= self.reach
+                && out.z.abs() <= self.reach;
             if !fits {
                 break;
             }
-            site.fill(&part);
+            site.fill(&part, 0);
             self.parts.push(part);
         }
         // The road has to go on somewhere: the cells ahead are free.
@@ -582,44 +590,158 @@ impl Generator {
                 surface: Surface::Tarmac,
                 rails: false,
             };
-            fits = site.free(&ahead);
+            fits = free(site, &ahead);
         }
         debug_assert!(PIECES[usize::from(self.parts[begin - 1].piece)].leaves == Join::Flat);
         if fits {
             return Some(());
         }
         for part in self.parts.drain(begin..) {
-            site.clear(&part);
+            site.clear(&part, 0);
         }
         None
     }
 }
 
-/// What is filled already.
-#[derive(Clone, Debug, Default)]
-struct Site(HashMap<(i32, i32), Vec<(i32, i32)>>);
+/// Lays another stretch at the open end of a track somebody builds, out of the same figures, and has
+/// the machine drivers try it: they come to it as fast as they would, and have to get over it. What
+/// lies before it is the builder's, and is not judged.
+#[derive(Clone, Debug)]
+pub struct Stretch {
+    generator: Generator,
+    /// The road that leads to it, and how many parts were there before.
+    way: Vec<Placed>,
+    before: usize,
+    tries: u32,
+    /// Which driver is on it.
+    driving: Option<Box<(usize, Attempt)>>,
+}
 
-impl Site {
-    fn free(&self, part: &Placed) -> bool {
-        part.cells().all(|(cell, low, high)| {
-            let here = self.0.get(&cell).map_or(&[][..], |levels| levels);
-            low >= LOWEST - 1 && here.iter().all(|&(from, to)| low >= to || from >= high)
-        })
-    }
+/// Metres of a stretch, at least.
+const STRETCH: f32 = 260.0;
+const TRIES: u32 = 24;
 
-    fn fill(&mut self, part: &Placed) {
-        for (cell, low, high) in part.cells() {
-            self.0.entry(cell).or_default().push((low, high));
+impl Stretch {
+    /// At the way out of the part `end` of `track`; `id` says which and how hard.
+    #[must_use]
+    pub fn new(track: &Track, end: usize, id: TrackId) -> Self {
+        let way = track.up_to(end);
+        let others = (0..track.parts.len()).filter(|i| !way.contains(i));
+        let mut generator = Generator::new(id);
+        generator.parts = others
+            .chain(way.iter().copied())
+            .map(|i| track.parts[i])
+            .collect();
+        generator.reach = FARTHEST - 24;
+        generator.dirt = track.parts[end].surface == Surface::Dirt;
+        Self {
+            before: generator.parts.len(),
+            generator,
+            way: way.iter().map(|&i| track.parts[i]).collect(),
+            tries: 0,
+            driving: None,
         }
     }
 
-    fn clear(&mut self, part: &Placed) {
-        for (cell, low, high) in part.cells() {
-            if let Some(levels) = self.0.get_mut(&cell)
-                && let Some(i) = levels.iter().position(|&l| l == (low, high))
-            {
-                levels.swap_remove(i);
+    /// A few milliseconds of the work: nothing yet, or the new parts, or that there is no room.
+    pub fn step(&mut self) -> Option<Option<Vec<Placed>>> {
+        let Some(mut driving) = self.driving.take() else {
+            self.tries += 1;
+            if self.tries > TRIES || self.before + 16 > MOST_PIECES {
+                return Some(None);
             }
+            if self.lay() {
+                self.drive(SKILLS.len() - 1);
+            }
+            return None;
+        };
+        for _ in 0..SLICE {
+            match driving.1.tick() {
+                None => {}
+                Some(Err(_)) => return None,
+                Some(Ok(())) if driving.0 == 0 => {
+                    return Some(Some(self.generator.parts[self.before..].to_vec()));
+                }
+                Some(Ok(())) => {
+                    self.drive(driving.0 - 1);
+                    return None;
+                }
+            }
+        }
+        self.driving = Some(driving);
+        None
+    }
+
+    fn lay(&mut self) -> bool {
+        let generator = &mut self.generator;
+        generator.parts.truncate(self.before);
+        generator.figures.clear();
+        if generator.parts[self.before - 1].piece().leaves != Join::Flat {
+            return false;
+        }
+        let mut site = generator.site();
+        let mut length = 0.0;
+        while length < STRETCH {
+            if !generator.figure(&mut site) {
+                return false;
+            }
+            let new = &generator.parts[self.before..];
+            length = new.iter().map(|part| part.piece().length).sum();
+        }
+        true
+    }
+
+    /// Sends a driver over it.
+    fn drive(&mut self, skill: usize) {
+        let mut builder = Builder::new(0);
+        builder.track.parts.clone_from(&self.way);
+        let new = &self.generator.parts[self.before..];
+        builder.track.parts.extend(new);
+        builder.next = new[new.len() - 1].exit();
+        let course = builder.with("straight-2").with("finish").track.way();
+        let course = Arc::new(course.expect("it ends with the finish"));
+        let begins = course.begins[self.way.len()];
+        let line = Line::new(&course, &SKILLS[skill], 0.0);
+        let speed = line.expected(begins);
+        if line.too_slow().is_some_and(|along| along >= begins) {
+            return;
+        }
+        let run = Run::from(course, begins, speed);
+        let attempt = Attempt::new(run, SKILLS[skill]);
+        self.driving = Some(Box::new((skill, attempt)));
+    }
+}
+
+/// Whether `part` has its place to itself, clear of the sea.
+fn free(site: &Site, part: &Placed) -> bool {
+    part.cells().all(|(_, low, _)| low >= LOWEST - 1) && site.against(part).next().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stretch_goes_on_where_the_road_ends() {
+        let track = Builder::new(6)
+            .with("start")
+            .with("straight-2")
+            .with("bend-3-r")
+            .track;
+        for level in [0, 4] {
+            let mut stretch = Stretch::new(&track, 2, TrackId { seed: 5, level });
+            let new = loop {
+                if let Some(new) = stretch.step() {
+                    break new.expect("there is room on an empty sea");
+                }
+            };
+            assert_eq!(new[0].at, track.parts[2].exit());
+            let mut whole = track.clone();
+            whole.parts.extend(new);
+            // Only the finish is missing.
+            let last = whole.parts.len() - 1;
+            let faults = whole.check().unwrap_err();
+            assert_eq!(faults, [crate::track::Fault::OpenEnd(last)]);
         }
     }
 }
