@@ -1,9 +1,13 @@
 //! The models, by the names asset-tooling's stunt-track kit gives them, each with the coarser
 //! levels it is drawn with from afar. `scripts/fetch-kit.sh` fetches the kit.
 
+use crate::pictures::{Paint, Pictures, Sheet};
+use crate::stage::{gate_over, standing};
 use race_master_sim::piece::PIECES;
+use race_master_sim::track::PROPS;
 use render_engine::glam::Vec3;
 use render_engine::material::StandardMaterial;
+use render_engine::mesh::MeshData;
 use render_engine::world::{MaterialId, MeshId, World};
 use render_engine_kits::lod::{LodChain, LodView, Tier};
 use render_engine_kits::texture::Encoding;
@@ -26,7 +30,7 @@ pub const BANKS: [&str; 2] = ["bank.sand-1", "bank.sand-2"];
 pub const HEADS: [&str; 2] = ["land.head-1", "land.head-2"];
 
 /// Every other model the game draws.
-const NAMES: [&str; 22] = [
+const NAMES: [&str; 28] = [
     "car.wheel",
     "car.light",
     "gate.start",
@@ -49,7 +53,16 @@ const NAMES: [&str; 22] = [
     "stand.seats",
     "sea.buoy",
     "sea.boat",
+    "mark.cell",
+    "mark.plumb",
+    "mark.foot",
+    "mark.join",
+    "mark.open",
+    "mark.fault",
 ];
+
+/// The level of a model that its picture shows.
+const PICTURED: usize = 1;
 
 fn body(skin: usize) -> String {
     format!("car.body-{}", SKINS[skin].to_lowercase())
@@ -95,6 +108,8 @@ impl Model {
 
 pub struct Kit {
     models: BTreeMap<String, Rc<Model>>,
+    /// A picture of every piece, then of everything that can stand around a track.
+    pub pictures: Sheet,
     /// The kit's one material.
     pub lit: MaterialId,
     /// The same, shining by itself.
@@ -114,6 +129,12 @@ impl Kit {
         let mut loader = Loader::new(Encoding::Rgba8);
         let mut material = None;
         let mut models = BTreeMap::new();
+        let shown = PIECES.iter().map(|piece| format!("track.{}", piece.id));
+        let shown: Vec<String> = shown
+            .chain(PROPS.iter().map(|prop| prop.id.to_owned()))
+            .collect();
+        let mut pictures = None;
+        let mut meshes: BTreeMap<String, Vec<MeshData>> = BTreeMap::new();
         for name in names() {
             let key = format!("stunt.{name}");
             let failed = |error: render_engine_kits::Error| format!("{key}: {error}");
@@ -131,6 +152,19 @@ impl Kit {
                     if material.is_none() {
                         let made = loader.material(world, &kit, &part.material);
                         material = Some(made.map_err(failed)?);
+                        let paint = part.material.base_color_texture.as_ref();
+                        let paint = paint.ok_or("the kit has no colours")?;
+                        let paint = kit.texture_data(paint, Encoding::Rgba8).map_err(failed)?;
+                        pictures = Some(Pictures::new(Paint::new(&paint)));
+                    }
+                    // The dirt lies where the tarmac does.
+                    let pictured = level == PICTURED.min(chain.levels.len() - 1);
+                    if pictured
+                        && node != "dirt"
+                        && (shown.contains(&name) || name.starts_with("gate."))
+                    {
+                        let meshes = meshes.entry(name.clone()).or_default();
+                        meshes.push(part.mesh.clone());
                     }
                     let mesh = world.add_mesh(&part.mesh);
                     match parts.iter_mut().find(|part| part.name == node) {
@@ -148,6 +182,25 @@ impl Kit {
             }
             models.insert(name, Rc::new(Model { parts, chain }));
         }
+        let mut pictures = pictures.ok_or("the kit is empty")?;
+        for (i, name) in shown.iter().enumerate() {
+            let mut model = meshes.remove(name).unwrap_or_default();
+            if let Some(piece) = PIECES.get(i)
+                && let Some((gate, _, along)) = gate_over(piece)
+            {
+                let place = standing(&piece.at(along));
+                for mut mesh in meshes.get(gate).cloned().unwrap_or_default() {
+                    for at in &mut mesh.positions {
+                        *at = place.transform_point3(*at);
+                    }
+                    for normal in &mut mesh.normals {
+                        *normal = place.transform_vector3(*normal);
+                    }
+                    model.push(mesh);
+                }
+            }
+            pictures.add(&model);
+        }
         let lit = material.ok_or("the kit is empty")?;
         let glow = StandardMaterial {
             unlit: true,
@@ -159,6 +212,7 @@ impl Kit {
         let hub = [0, 1, 2].map(|axis| hub[axis].as_f64().unwrap_or(0.0) as f32);
         Ok(Self {
             models,
+            pictures: pictures.finish(),
             lit: world.add_material(&lit),
             glow: world.add_material(&glow),
             hub: Vec3::from(hub),

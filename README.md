@@ -16,6 +16,11 @@ There are ten tracks that begin gently and end with everything at once, and any 
 seed becomes a track, and three machine drivers have to drive it to the finish in the real simulation
 before you see it. Their runs are the bronze, silver and gold times.
 
+**Build your own:** press B. The next piece offers itself at the end of the road, one key lays it, and one
+key puts you on it with the car, finished or not. A link carries the whole track to a friend.
+
+![A track half built, with the palette open and a loop about to be laid](docs/pictures/building.jpg)
+
 | | |
 | --- | --- |
 | ![Upside down in a loop over the sea](docs/pictures/loop.jpg) | ![The finish with time, medal and splits](docs/pictures/finish.jpg) |
@@ -36,6 +41,7 @@ before you see it. Their runs are the bronze, silver and gold times.
 | Other view | C | RB |
 | Other ghost | G | LB |
 | Next track | N | Back |
+| Build on this track | B | d-pad down |
 | Menu: tracks, seeds, options, keys | Esc | Start |
 
 Keys can be changed in the menu. The run counts when every checkpoint was passed in order. Going back to
@@ -47,6 +53,53 @@ a checkpoint puts you there with the speed you had; the clock goes on.
 - In the air you can still turn the car a little and dip its nose.
 
 The page's address always leads to the track you drive (`?track=3`, `?seed=4711&level=4`).
+
+## How to build
+
+B on any track lets you change a copy of it; **Build → New track** in the menu begins with a start line.
+
+1. Pick a piece in the palette, or walk through them with Left and Right. It shows at the open end of the
+   road; Space or a click lays it, and the next one offers itself.
+2. Away from the road the piece follows the pointer over the grid. Its cells are drawn on the water, lines
+   show how high it lies, and frames at both ends whether it joins: green if it does, orange if one road
+   climbs and the other does not.
+3. B drives it at once, however far it is; B again brings you back to where you were. H drives from the
+   piece under the pointer.
+4. What is wrong is marked in the track: the piece, the place, and the reason in words.
+5. With a finish at its end the three machine drivers try it, and their times are the medals. If they fall,
+   the place is marked, and your own time sets gold.
+
+| | Keyboard and mouse | Gamepad |
+| --- | --- | --- |
+| Lay the piece | Space, Enter, click | A |
+| Other piece | Left, Right, Up, Down, palette | LB, RB |
+| Left or right version, turn | X, Q, E | d-pad left, right |
+| Higher, lower (away from the road) | R, F | d-pad up, down |
+| Tarmac or dirt, rails | T, G | |
+| Undo, do again | Z, Y or Shift+Z | X |
+| Take the last piece off | Backspace | B |
+| Choose pieces | click, Shift+click for all between | |
+| … take out, take out and close the gap | Del, Backspace | |
+| … move, copy | M, C | |
+| … put the piece in the hand behind it | Space | |
+| Let the machine go on for a stretch | N | LS |
+| Drive, drive from here | B, H | Y |
+| Look around | right drag, wheel, middle drag, W A S D | sticks, triggers |
+| From above, from the side, to the open end | O, I, P | Back, RS |
+| Next open end | Tab | |
+
+| | |
+| --- | --- |
+| ![A bend about to be laid high over the water, with its cells and the frames at its ends](docs/pictures/placing.jpg) | ![A kink in the road, marked and explained](docs/pictures/fault.jpg) |
+| ![The same track a moment later, from the car](docs/pictures/built-drive.jpg) | ![The list of own tracks](docs/pictures/own-tracks.jpg) |
+
+![A loop, a jump and a finish are laid one after another, and driven](docs/pictures/steps.jpg)
+
+Tracks are kept in the browser, or in `~/.local/share/race-master` natively, as you build them. **Share**
+copies a link with the track, its name and your best run; it needs a track that somebody came through, a
+driver or you. A run that makes the link longer than 8,000 characters stays out, and you are told. **File**
+in the list writes everything to a file at any time; it is read again from the menu or dropped onto the
+game. Tracks of older versions keep opening. Times do not outlive a change of the physics.
 
 ## Running it
 

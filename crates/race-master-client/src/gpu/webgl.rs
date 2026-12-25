@@ -9,6 +9,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(catch)]
     pub async fn start(canvas: JsValue) -> Result<JsValue, JsValue>;
+    pub fn pictures(pixels: &[u8], width: u32, wide: u32, high: u32);
     pub fn grade(temperature: f32, saturation: f32, contrast: f32);
     #[wasm_bindgen(catch)]
     fn draw(
@@ -38,7 +39,8 @@ pub fn render(
     size: (u32, u32),
 ) -> Result<(), String> {
     let changes = world.mirror_changes(&[]);
-    // Ten floats an item: a negative tag is a glyph's character, zero a filled rectangle.
+    // Ten floats an item: a negative tag is a glyph's character, zero a filled rectangle, and
+    // a positive one a picture's number and one.
     hud.0.clear();
     for &item in ui {
         let (tag, at, extent, radius, color) = match item {
@@ -60,6 +62,15 @@ pub fn render(
                 radius,
                 color,
             } => (0.0, position, size, radius, color),
+            Item::Picture {
+                position,
+                size,
+                index,
+                alpha,
+            } => {
+                let white = render_engine::glam::Vec4::new(1.0, 1.0, 1.0, alpha);
+                ((index + 1) as f32, position, size, 0.0, white)
+            }
         };
         hud.0.extend([
             tag, at.x, at.y, extent.x, extent.y, radius, color.x, color.y, color.z, color.w,

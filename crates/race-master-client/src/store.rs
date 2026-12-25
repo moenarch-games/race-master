@@ -8,6 +8,8 @@ pub enum Kept {
     Keys,
     /// Best times and their runs.
     Times,
+    /// The player's own tracks.
+    Tracks,
 }
 
 pub use place::{clear, read, write};
@@ -22,6 +24,7 @@ mod place {
             Kept::Options => ("XDG_CONFIG_HOME", ".config", "options.json"),
             Kept::Keys => ("XDG_CONFIG_HOME", ".config", "keys.json"),
             Kept::Times => ("XDG_DATA_HOME", ".local/share", "times.json"),
+            Kept::Tracks => ("XDG_DATA_HOME", ".local/share", "tracks.json"),
         };
         let root = std::env::var_os(variable).map(PathBuf::from);
         let root = root.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(folder)));
@@ -64,6 +67,7 @@ mod place {
             Kept::Options => "race-master.options",
             Kept::Keys => "race-master.keys",
             Kept::Times => "race-master.times",
+            Kept::Tracks => "race-master.tracks",
         }
     }
 

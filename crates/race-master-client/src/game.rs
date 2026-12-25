@@ -2,27 +2,35 @@
 //! rate; what is shown lies between its last two states. Ghosts are runs like the player's, driven
 //! by the controls of a stored run.
 
+mod own;
+
+pub use own::Press;
+
 use crate::audio::{Hum, Sounds};
+use crate::build::{self, Builder};
 use crate::camera::{Camera, Mount, Subject, View};
 use crate::controls::{self, Controls};
 use crate::effects::Effects;
 use crate::gpu::Gpu;
-use crate::hud::{self, Button, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab};
+use crate::hud::{self, Building, Button, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab};
 use crate::kit::SKINS;
 use crate::models::{self, vec3};
-use crate::prepare::{Preparing, Ready, Wanted};
+use crate::prepare::{Nothing, Preparing, Ready, Wanted};
 use crate::records::Records;
 use crate::settings::{Setting, Settings};
-use crate::stage::{Coat, SUN, Shown, Stage};
+use crate::shelf::{self, Shelf};
+use crate::stage::{Coast, Coat, SUN, Shown, Stage};
 use crate::store::{self, Kept};
 use race_master_sim::car::Controls as Pedals;
 use race_master_sim::driver::{Driver, SKILLS};
 use race_master_sim::generate::{LEVELS, TrackId};
+use race_master_sim::medals::{Medals, Reference};
+use race_master_sim::piece::Role;
 use race_master_sim::replay::{Recording, Refusal};
 use race_master_sim::run::{Event, Run};
 use race_master_sim::series::SERIES;
 use race_master_sim::surface::Surface;
-use race_master_sim::track::Course;
+use race_master_sim::track::{Placed, Spot, Track};
 use race_master_sim::{TICK, TICKS};
 use render_engine::glam::{Mat4, Vec2, Vec3};
 use render_engine::grading::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
@@ -30,7 +38,7 @@ use render_engine::scene::{
     Ambient, Camera as Lens, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun, SunShadows,
     Tonemapping,
 };
-use web_time::Duration;
+use web_time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
 /// How much of a frame getting a track ready may take.
@@ -52,6 +60,8 @@ pub struct Options {
     pub catch_up: Option<f32>,
     /// Shows the whole track instead of the car.
     pub overview: bool,
+    /// Builds on the track instead of driving it; a new one if none is named.
+    pub build: bool,
 }
 
 impl Options {
@@ -59,7 +69,8 @@ impl Options {
     pub fn read(value: impl Fn(&str) -> Option<String>) -> Self {
         let number = |name: &str| value(name)?.parse::<u32>().ok();
         let level = number("level").map(|level| level.clamp(1, u32::from(LEVELS)) as u8 - 1);
-        let text = value("code").map(Wanted::Text);
+        let text = value("sent").map(Wanted::Sent);
+        let own = value("own").and_then(|id| id.parse().ok().map(Wanted::Own));
         let seed = number("seed").or_else(|| level.map(|_| crate::any_seed()));
         let seed = seed.map(|seed| {
             let level = level.unwrap_or(2);
@@ -75,11 +86,12 @@ impl Options {
                 .position(|s| named(&s))
         });
         Self {
-            wanted: text.or(seed).or(series.map(Wanted::Series)),
+            wanted: text.or(own).or(seed).or(series.map(Wanted::Series)),
             driven_by: skill,
             mount: value("view").and_then(|name| Mount::named(&name)),
             catch_up: value("catchup").and_then(|most| most.parse().ok()),
             overview: value("view").is_some_and(|name| name == "over"),
+            build: value("build").is_some(),
         }
     }
 }
@@ -147,8 +159,17 @@ struct Ghost {
     paint: Vec3,
 }
 
+/// What is being typed.
+enum Typing {
+    Seed(String),
+    /// Another name for a track of the player's.
+    Name(u64, String),
+}
+
 pub struct Game {
     controls: Controls,
+    /// The keys and buttons while building.
+    tools: Controls,
     settings: Settings,
     records: Records,
     sounds: Option<Sounds>,
@@ -158,8 +179,9 @@ pub struct Game {
     camera: Camera,
     preparing: Option<Preparing>,
     ready: Option<Ready>,
-    /// The track that stands on the stage.
-    built: Option<u64>,
+    /// The track that stands on the stage: its fingerprint, or which of the player's and in which
+    /// state.
+    built: Option<(u64, u64)>,
     /// Middle and reach of what is on the stage.
     bounds: (Vec3, f32),
     player: Option<Driven>,
@@ -175,7 +197,28 @@ pub struct Game {
     best: Option<(u32, usize)>,
     series: Vec<(u64, Row)>,
     menu: Option<Tab>,
-    typed: Option<String>,
+    typing: Option<Typing>,
+    shelf: Shelf,
+    /// The track of the player's that is built or driven, or was last.
+    builder: Option<Builder>,
+    building: bool,
+    /// It is to be driven with the next frame.
+    start_own: bool,
+    /// The state of it that was written down.
+    kept_at: u32,
+    /// The palette shows what stands around a track.
+    around: bool,
+    /// The link is wanted as soon as it can be made, and the last one that was.
+    sending: bool,
+    link: Option<String>,
+    page: usize,
+    /// The track that a second click deletes.
+    doomed: Option<u64>,
+    shift: bool,
+    /// The picture's size.
+    size: Vec2,
+    /// Milliseconds the last edit and the last switch to driving took, until all of it was there.
+    spent: (f32, f32),
     binding: Option<usize>,
     notice: Option<(String, f32)>,
     pointer: Vec2,
@@ -188,20 +231,18 @@ pub struct Game {
     respawn: bool,
 }
 
-fn bounds(course: &Course) -> (Vec3, f32) {
+fn bounds(parts: &[Placed]) -> (Vec3, f32) {
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    let mut along = 0.0;
-    while along < course.length {
-        let at = vec3(course.at(along).at);
-        (low, high) = (low.min(at), high.max(at));
-        along += 8.0;
+    for part in parts {
+        for frame in &part.piece().frames {
+            let at = vec3(part.frame(*frame).at);
+            (low, high) = (low.min(at), high.max(at));
+        }
+    }
+    if parts.is_empty() {
+        return (Vec3::ZERO, 100.0);
     }
     ((low + high) / 2.0, (high - low).with_y(0.0).length() / 2.0)
-}
-
-/// The medal for a time, 0 to 3.
-fn medal(runs: &[Recording], ticks: u32) -> usize {
-    runs.iter().filter(|run| ticks <= run.time).count()
 }
 
 impl Game {
@@ -224,7 +265,8 @@ impl Game {
         let mut camera = Camera::new();
         camera.mount = options.mount.unwrap_or_default();
         let mut game = Self {
-            controls: Controls::new(profile),
+            controls: Controls::new(&controls::CATALOG, profile),
+            tools: Controls::new(&controls::BUILDING, None),
             settings: Settings::open(kept),
             records: Records::open(kept),
             sounds,
@@ -247,10 +289,23 @@ impl Game {
             best: None,
             series: Vec::new(),
             menu: None,
-            typed: None,
+            typing: None,
+            shelf: Shelf::open(kept),
+            builder: None,
+            building: false,
+            start_own: false,
+            kept_at: 0,
+            around: false,
+            sending: false,
+            link: None,
+            page: 0,
+            doomed: None,
+            shift: false,
+            size: Vec2::new(gpu.size().0 as f32, gpu.size().1 as f32),
+            spent: (0.0, 0.0),
             binding: None,
             notice: None,
-            pointer: Vec2::ZERO,
+            pointer: own::NOWHERE,
             density: 1.0,
             owed: 0.0,
             time: 0.0,
@@ -269,13 +324,54 @@ impl Game {
                 (entry.track().fingerprint(), row)
             })
             .collect();
-        let first = game.options.wanted.clone();
-        game.want(first.unwrap_or(Wanted::Series(0)));
+        gpu.set_pictures(game.stage.pictures());
+        match (game.options.wanted.clone(), game.options.build) {
+            (Some(Wanted::Own(id)), true) if game.open(id) => {
+                game.want(Wanted::Own(id));
+                game.building = true;
+            }
+            (None | Some(Wanted::Own(_)), true) => game.new_track(),
+            (Some(Wanted::Sent(text)), true) => match crate::share::read(&text) {
+                Ok(parcel) => game.go_on_with(&parcel.name, parcel.track),
+                Err(_) => game.want(Wanted::Sent(text)),
+            },
+            (first, _) => game.want(first.unwrap_or(Wanted::Series(0))),
+        }
         Ok(game)
     }
 
-    pub fn controls(&mut self) -> &mut Controls {
-        &mut self.controls
+    /// A key went down or up; `written` is the letter on it.
+    pub fn key(&mut self, code: KeyCode, written: Option<char>, down: bool, repeat: bool) {
+        if matches!(code, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
+            self.shift = down;
+        }
+        if self.building {
+            self.tools.key(Self::letter(code, written), down, repeat);
+        } else {
+            self.controls.key(code, down, repeat);
+        }
+    }
+
+    /// Lets every key go, when the window loses the keyboard.
+    pub fn release_all(&mut self) {
+        self.shift = false;
+        self.controls.release_all();
+        self.tools.release_all();
+        self.release();
+    }
+
+    /// The mouse lets go of the world.
+    pub fn release(&mut self) {
+        if let Some(builder) = &mut self.builder {
+            builder.drag(None);
+        }
+    }
+
+    /// The wheel turned by so many steps.
+    pub fn wheel(&mut self, steps: f32) {
+        if let Some(builder) = self.builder.as_mut().filter(|_| self.building) {
+            builder.crane.zoom(steps);
+        }
     }
 
     pub fn set_density(&mut self, density: f32) {
@@ -284,6 +380,9 @@ impl Game {
 
     pub fn point(&mut self, at: Vec2) {
         self.pointer = at;
+        if let Some(builder) = &mut self.builder {
+            builder.point(at, self.size.y);
+        }
     }
 
     pub fn unlock_sound(&mut self) {
@@ -309,10 +408,24 @@ impl Game {
     /// Goes to another track.
     fn want(&mut self, wanted: Wanted) {
         self.menu = None;
-        self.typed = None;
+        self.typing = None;
+        if let Wanted::Own(id) = wanted
+            && self.open(id)
+        {
+            // It has to come onto the stage first, which only `play` can do.
+            self.building = false;
+            self.preparing = None;
+            self.start_own = true;
+            return;
+        }
         match Preparing::new(wanted) {
-            Ok(preparing) => self.preparing = Some(preparing),
-            Err(why) => {
+            Ok(preparing) => {
+                self.keep();
+                self.building = false;
+                self.preparing = Some(preparing);
+            }
+            Err(Nothing::Unfinished(parcel)) => self.go_on_with(&parcel.name, parcel.track),
+            Err(Nothing::Said(why)) => {
                 self.say(why);
                 if self.ready.is_none() && self.preparing.is_none() && !SERIES.is_empty() {
                     self.preparing = Preparing::new(Wanted::Series(0)).ok();
@@ -336,15 +449,24 @@ impl Game {
 
     fn arrive(&mut self, gpu: &mut Gpu, ready: Ready) {
         let fingerprint = ready.track.fingerprint();
-        if self.built != Some(fingerprint) {
-            self.build(gpu, &ready.course, fingerprint);
-        }
+        self.set_up(gpu, &ready.wanted, &ready.track);
         #[cfg(target_arch = "wasm32")]
-        crate::web::remember(&ready.wanted.parameters());
-        self.best = self.records.of(fingerprint);
-        if let Err(Refusal::OtherVersion) = self.records.run(fingerprint) {
+        {
+            let sent = match &ready.wanted {
+                Wanted::Sent(_) => {
+                    let shown = ready.trial.as_ref().and_then(|trial| trial.shown.as_ref());
+                    let run = shown.and_then(|run| run.as_ref().ok());
+                    let link = crate::share::link("", &ready.name, &ready.track, run);
+                    // A link that led here stays as it is, with the run it carries.
+                    Some(crate::web::sent().unwrap_or(link.address))
+                }
+                _ => None,
+            };
+            crate::web::remember(&ready.wanted.parameters(), sent.as_deref());
+        }
+        let own = matches!(ready.wanted, Wanted::Own(_));
+        if !own && let Err(Refusal::OtherVersion) = self.records.run(fingerprint) {
             self.say("Your best here is from an older version of the game and does not count now");
-            self.best = None;
         }
         let skill = self.options.driven_by.map(|skill| SKILLS[skill]);
         self.driver = skill.map(|skill| Driver::new(&ready.course, skill));
@@ -353,45 +475,69 @@ impl Game {
         self.start_over();
     }
 
-    fn build(&mut self, gpu: &mut Gpu, course: &Course, fingerprint: u64) {
+    /// The best run of the player's on the track that is driven.
+    fn best_run(&self) -> Option<Recording> {
+        let ready = self.ready.as_ref()?;
+        if self.on_own() {
+            return self.own_run();
+        }
+        self.records.run(ready.track.fingerprint()).ok().flatten()
+    }
+
+    /// Sees to it that the track stands on the stage.
+    fn set_up(&mut self, gpu: &mut Gpu, wanted: &Wanted, track: &Track) {
         self.effects.clear();
         self.player = None;
         self.ghosts.clear();
-        self.stage.build(
-            &mut gpu.world,
-            course,
-            fingerprint as u32 ^ (fingerprint >> 32) as u32,
-        );
-        self.bounds = bounds(course);
-        self.built = Some(fingerprint);
+        if matches!(wanted, Wanted::Own(_)) {
+            return self.restage(gpu);
+        }
+        let print = track.fingerprint();
+        let built = Some((print, u64::MAX));
+        if self.built == built {
+            return;
+        }
+        let coast = match wanted {
+            Wanted::Sent(_) => Coast::Open,
+            _ => Coast::About(print as u32 ^ (print >> 32) as u32),
+        };
+        self.stage.build(&mut gpu.world, track, coast);
+        self.bounds = bounds(&track.parts);
+        self.built = built;
     }
 
     /// Back to the start line, at once.
     fn start_over(&mut self) {
+        self.best = self.best_run().map(|run| {
+            let medals = self.medals();
+            (run.time, medals.map_or(0, |medals| medals.medal(run.time)))
+        });
         let Some(ready) = &self.ready else { return };
         let player = Driven::new(ready.fresh.clone());
-        let fingerprint = ready.track.fingerprint();
-        let own = self.records.run(fingerprint).ok().flatten();
+        // Ghosts drive the whole track only.
+        let whole = ready.fresh.whole();
+        let own = self.best_run().filter(|_| whole);
         let own = own.map(|run| ("Your best".to_owned(), run, Vec3::splat(0.8)));
+        let shown = self.trial().and_then(|trial| trial.shown.clone());
+        let shown = shown.and_then(Result::ok).filter(|_| whole);
+        let builder = shown.map(|run| ("The builder".to_owned(), run, Vec3::new(0.1, 0.55, 0.6)));
+        let own = own.or(builder);
         let of = |medal: usize| {
             let paint = [
                 Vec3::new(0.60, 0.25, 0.08),
                 Vec3::new(0.55, 0.62, 0.68),
                 Vec3::new(0.95, 0.62, 0.05),
             ][medal - 1];
-            (
-                MEDAL_NAMES[medal].to_owned(),
-                ready.runs[medal - 1].clone(),
-                paint,
-            )
+            let run = self.medal_run(medal).filter(|_| whole)?;
+            Some((MEDAL_NAMES[medal].to_owned(), run, paint))
         };
         let chosen: Vec<_> = match self.choice {
             Choice::Next => {
                 let next = self.best.map_or(1, |(_, medal)| medal + 1);
-                let next = (next <= 3).then(|| of(next));
+                let next = (next <= 3).then(|| of(next)).flatten();
                 next.into_iter().chain(own).collect()
             }
-            Choice::Medal(medal) => vec![of(medal)],
+            Choice::Medal(medal) => of(medal).into_iter().collect(),
             Choice::Best => own.into_iter().collect(),
             Choice::Nobody => Vec::new(),
         };
@@ -416,23 +562,41 @@ impl Game {
         self.camera.snap(&subject(&shown, true, 0.0));
     }
 
-    pub fn press(&mut self, at: Vec2) -> bool {
+    /// The run whose time is that of the medal, if there is one.
+    fn medal_run(&self, medal: usize) -> Option<Recording> {
+        let time = self.medals()?.times[medal - 1];
+        let trial = self.trial()?;
+        let drivers = trial.drivers.iter().filter_map(|run| run.as_ref().ok());
+        let shown = trial.shown.iter().filter_map(|run| run.as_ref().ok());
+        drivers.chain(shown).find(|run| run.time == time).cloned()
+    }
+
+    /// The mouse was pressed at `at`.
+    pub fn press(&mut self, gpu: &mut Gpu, at: Vec2, press: Press) {
         let Some(button) = self.hud.button(at) else {
-            return false;
+            if self.building {
+                self.typing = None;
+                self.click_world(gpu, press);
+            }
+            return;
         };
+        if press != Press::Left {
+            return;
+        }
         self.binding = None;
         match button {
             Button::Panel => {}
+            Button::Action(action) if self.building => self.act_building(gpu, action),
             Button::Action(action) => self.act(action),
             Button::Series(index) => self.want(Wanted::Series(index)),
             Button::Any(level) => self.want(Wanted::Seed(TrackId {
                 seed: crate::any_seed(),
                 level,
             })),
-            Button::Seed => self.typed = Some(String::new()),
+            Button::Seed => self.typing = Some(Typing::Seed(String::new())),
             Button::Tab(tab) => {
                 self.menu = Some(tab);
-                self.typed = None;
+                self.typing = None;
             }
             Button::Option(setting, steps) => self.settings.step(setting, steps),
             Button::Paint => {
@@ -445,12 +609,12 @@ impl Game {
                 self.controls.reset();
                 store::clear(Kept::Keys);
             }
+            own => self.press_own(gpu, own),
         }
-        true
     }
 
     /// A key that is typed rather than pressed; whether it was taken.
-    pub fn type_key(&mut self, code: KeyCode) -> bool {
+    pub fn type_key(&mut self, code: KeyCode, text: Option<&str>) -> bool {
         if let Some(index) = self.binding.take() {
             if code != KeyCode::Escape {
                 let profile = self.controls.bind(controls::CATALOG[index].0, code);
@@ -465,13 +629,35 @@ impl Game {
             }
             return true;
         }
-        let Some(typed) = &mut self.typed else {
-            return false;
+        let typed = match &mut self.typing {
+            Some(Typing::Seed(typed)) => typed,
+            Some(Typing::Name(id, name)) => {
+                match code {
+                    KeyCode::Escape => self.typing = None,
+                    KeyCode::Enter | KeyCode::NumpadEnter => {
+                        let (id, name) = (*id, name.clone());
+                        self.typing = None;
+                        self.rename(id, &name);
+                    }
+                    KeyCode::Backspace => {
+                        name.pop();
+                    }
+                    _ => {
+                        let new = text.unwrap_or_default().chars();
+                        let new =
+                            new.filter(|c| *c == ' ' || !shelf::tidy(&c.to_string()).is_empty());
+                        name.extend(new);
+                        *name = name.chars().take(shelf::LONGEST).collect();
+                    }
+                }
+                return true;
+            }
+            None => return false,
         };
         let name = format!("{code:?}");
         let digit = name.strip_prefix("Digit").or(name.strip_prefix("Numpad"));
         match code {
-            KeyCode::Escape => self.typed = None,
+            KeyCode::Escape => self.typing = None,
             KeyCode::Backspace => {
                 typed.pop();
             }
@@ -503,9 +689,11 @@ impl Game {
                     Some(_) => None,
                     None => Some(Tab::default()),
                 };
-                self.typed = None;
+                self.typing = None;
                 self.binding = None;
+                self.doomed = None;
             }
+            controls::BUILD => self.build_this(),
             controls::NEXT => self.next_track(),
             controls::CAMERA => {
                 self.camera.mount = self.camera.mount.next();
@@ -555,9 +743,24 @@ impl Game {
     pub fn play(&mut self, gpu: &mut Gpu, seconds: f32) {
         self.time += seconds;
         self.frame = seconds;
-        self.controls.poll();
-        for action in self.controls.take_pressed() {
-            self.act(&action);
+        self.receive();
+        if std::mem::take(&mut self.start_own) {
+            self.drive_own(gpu, false);
+        }
+        if self.building {
+            self.tools.poll();
+            for action in self.tools.take_pressed() {
+                if self.building {
+                    self.act_building(gpu, &action);
+                }
+            }
+        } else {
+            self.controls.poll();
+            for action in self.controls.take_pressed() {
+                if !self.building {
+                    self.act(&action);
+                }
+            }
         }
         if let Some(sounds) = &mut self.sounds {
             sounds.set_volume(self.settings.share(Setting::Volume));
@@ -570,13 +773,67 @@ impl Game {
             *left -= seconds;
         }
         self.split.take_if(|(_, left)| *left <= 0.0);
-        if self.preparing.is_some() {
+        if self.building {
+            self.play_building(gpu, seconds);
+        } else if self.preparing.is_some() {
             self.prepare(gpu, WORK);
-        } else if self.menu.is_none() {
+        } else {
+            self.try_track(build::beside(seconds));
+        }
+        if !self.building && self.preparing.is_none() && self.menu.is_none() {
             self.owed += seconds;
             while self.owed >= TICK {
                 self.owed -= TICK;
                 self.tick();
+            }
+        }
+    }
+
+    /// The drivers try the track beside the player, if they have not yet.
+    fn try_track(&mut self, time: Duration) {
+        let was = self.medals().is_some();
+        if self.on_own() {
+            if let Some(builder) = &mut self.builder {
+                builder.work(time);
+            }
+        } else if let Some(trial) = self.ready.as_mut().and_then(|ready| ready.trial.as_mut()) {
+            let (until, known) = (Instant::now() + time, trial.shown.is_some());
+            while !trial.done() && Instant::now() < until {
+                trial.step(40);
+            }
+            let refused = matches!(trial.shown, Some(Err(_))) && !known;
+            if refused {
+                self.say("The builder's run does not come out in this version of the game");
+            }
+        }
+        if was || self.medals().is_none() {
+            return;
+        }
+        // Now a time is worth something, one that was driven meanwhile too.
+        if let Some(run) = self.best_run() {
+            let medal = self.medals().map_or(0, |medals| medals.medal(run.time));
+            self.keep_run(&run, medal);
+            self.best = Some((run.time, medal));
+        }
+        let waits = self
+            .player
+            .as_ref()
+            .is_some_and(|player| !player.run.started());
+        if waits {
+            self.start_over();
+        }
+    }
+
+    /// Keeps a run of the player's; whether it is the best.
+    fn keep_run(&mut self, run: &Recording, medal: usize) -> bool {
+        let Some(Wanted::Own(id)) = self.ready.as_ref().map(|ready| ready.wanted.clone()) else {
+            return self.records.take(run, medal);
+        };
+        match self.shelf.take(id, run, medal) {
+            Ok(best) => best,
+            Err(why) => {
+                self.say(format!("The run is not kept: {why}"));
+                true
             }
         }
     }
@@ -586,12 +843,16 @@ impl Game {
         let Some(preparing) = &mut self.preparing else {
             return;
         };
-        if let Some((course, fingerprint)) = preparing.course()
-            && self.built != Some(fingerprint)
+        if let Some(track) = preparing.course()
+            && self.built != Some((track.fingerprint(), u64::MAX))
         {
-            self.build(gpu, &course, fingerprint);
+            let (wanted, track) = (preparing.wanted.clone(), track.clone());
+            self.set_up(gpu, &wanted, &track);
             return;
         }
+        let Some(preparing) = &mut self.preparing else {
+            return;
+        };
         match preparing.work(time) {
             Ok(Some(ready)) => self.arrive(gpu, ready),
             Ok(None) => {}
@@ -677,23 +938,37 @@ impl Game {
     }
 
     fn finish(&mut self, ticks: u32) {
-        let (Some(ready), Some(player)) = (&self.ready, &self.player) else {
-            return;
-        };
         let last = Split {
             number: usize::MAX,
             ticks,
             against: self.against(usize::MAX, ticks),
         };
-        let medal = medal(&ready.runs, ticks);
+        let (Some(ready), Some(player)) = (&self.ready, &self.player) else {
+            return;
+        };
         let mut best = None;
         // The machine driver's runs are not the player's.
+        let recording = Recording::of(&player.run, &ready.track, self.log.clone());
+        let whole = recording.is_some();
+        let before = self.best.map(|(before, _)| before);
+        let medal = self.medals().map_or(0, |medals| medals.medal(ticks));
         if self.driver.is_none()
-            && let Some(run) = Recording::of(&player.run, &ready.track, self.log.clone())
-            && self.records.take(&run, medal)
+            && let Some(run) = recording
+            && before.is_none_or(|before| ticks < before)
+            && self.keep_run(&run, medal)
         {
-            best = Some(self.best.map(|(before, _)| before.saturating_sub(ticks)));
+            best = Some(before.map(|before| before - ticks));
+        }
+        // On an own track the new time may set the medals.
+        let medal = self
+            .medals()
+            .filter(|_| whole)
+            .map_or(0, |medals| medals.medal(ticks));
+        if best.is_some() {
             self.best = Some((ticks, medal));
+            if let Some(run) = self.best_run() {
+                self.keep_run(&run, medal);
+            }
         }
         let mut splits = self.splits.clone();
         splits.push(last);
@@ -734,6 +1009,9 @@ impl Game {
     }
 
     fn view(&mut self, share: f32) -> View {
+        if let Some(builder) = self.builder.as_ref().filter(|_| self.building) {
+            return builder.crane.view();
+        }
         let (middle, reach) = self.bounds;
         if self.options.overview {
             let eye = middle + Vec3::new(reach * 0.45, reach * 1.75, reach * 0.95);
@@ -788,13 +1066,21 @@ impl Game {
     /// If the GPU is gone.
     pub fn draw(&mut self, gpu: &mut Gpu) -> Result<(), String> {
         let size = Vec2::new(gpu.size().0 as f32, gpu.size().1 as f32);
+        self.size = size;
         let share = (self.owed / TICK).clamp(0.0, 1.0);
         let view = self.view(share);
         let (tilt, ahead) = view.tilt();
         let paint = usize::try_from(self.settings.percent(Setting::Paint)).unwrap_or(0);
         let paint = paint.min(SKINS.len() - 1);
         let mut cars = Vec::new();
-        if let Some(player) = &self.player {
+        let mut passed: Vec<Spot> = Vec::new();
+        if self.building {
+            if let Some(builder) = &self.builder {
+                self.stage
+                    .paint(|i| builder.tint(i), |i| builder.tint_prop(i));
+                self.stage.lay_over(&mut gpu.world, &builder.overlay());
+            }
+        } else if let Some(player) = &self.player {
             let own = player.at(share);
             // From the bonnet the own car would only be in the way.
             if self.camera.mount != Mount::Bonnet || self.options.overview {
@@ -807,14 +1093,20 @@ impl Game {
                     cars.push((shown, Coat::Ghost(ghost.paint)));
                 }
             }
-            self.stage.passed(player.run.splits.len());
+            let parts = player.run.course.parts.iter();
+            let gates = parts.filter(|part| part.piece().role == Role::Gate);
+            passed = gates
+                .map(|gate| gate.at)
+                .take(player.run.splits.len())
+                .collect();
         }
+        self.stage.passed(&passed);
         self.stage
             .show(&mut gpu.world, &cars, (view.eye, view.fov), tilt, self.time);
-        let moving = self.menu.is_none() && self.preparing.is_none();
+        let moving = self.menu.is_none() && self.preparing.is_none() && !self.building;
         let seconds = if moving { self.frame } else { 0.0 };
         self.effects.show(&mut gpu.world, seconds, tilt);
-        self.lay_out(size, SKINS[paint]);
+        self.lay_out(size, SKINS[paint], &view);
         self.sound(&view, moving);
         let mut scene = scene(&view, ahead, tilt);
         scene.time = self.time;
@@ -855,13 +1147,19 @@ impl Game {
         sounds.pump(view.eye, view.right());
     }
 
-    fn lay_out(&mut self, size: Vec2, paint: &str) {
+    fn lay_out(&mut self, size: Vec2, paint: &str, view: &View) {
         let wanted = match (&self.preparing, &self.ready) {
             (Some(preparing), _) => Some(&preparing.wanted),
             (None, ready) => ready.as_ref().map(|ready| &ready.wanted),
         };
-        let name = wanted.map(Wanted::name).unwrap_or_default();
-        let note = wanted.map(Wanted::note).unwrap_or_default();
+        let name = match (&self.preparing, &self.ready) {
+            (None, Some(ready)) => ready.name.clone(),
+            _ => wanted.map(Wanted::name).unwrap_or_default(),
+        };
+        let note = match (&self.preparing, &self.ready) {
+            (Some(_), _) | (_, None) => String::new(),
+            (None, Some(ready)) => self.note(ready),
+        };
         if self.menu.is_some() {
             for (index, (track, row)) in self.series.iter_mut().enumerate() {
                 row.best = self.records.of(*track);
@@ -876,7 +1174,18 @@ impl Game {
             .iter()
             .map(|ghost| (ghost.paint, along(&ghost.driven.run)))
             .collect();
-        let medals = self.ready.as_ref().filter(|_| self.preparing.is_none());
+        let medals = self.medals().filter(|_| self.preparing.is_none());
+        let own = match self.menu {
+            Some(Tab::Build) => self.own_rows(),
+            _ => Vec::new(),
+        };
+        let building = self.builder.as_ref().filter(|_| self.building);
+        let building = building.map(|builder| Building {
+            builder,
+            view,
+            own: self.own_run().map(|run| run.time),
+            around: self.around,
+        });
         let told = Told {
             name: &name,
             note: &note,
@@ -893,7 +1202,7 @@ impl Game {
                 .map_or(0.0, |p| p.now.velocity.length()),
             progress: run.map_or(0.0, along),
             ghosts: &ghosts,
-            medals: medals.map(|ready| std::array::from_fn(|i| ready.runs[i].time)),
+            medals: medals.map(|medals| medals.times),
             best: self.best.map(|(time, _)| time),
             rival: self.ghosts.first().map_or("Nobody", |ghost| &ghost.name),
             result: self.result.as_ref(),
@@ -903,14 +1212,46 @@ impl Game {
                 .map(|(text, left)| (text.as_str(), left.min(1.0))),
             menu: self.menu,
             series: &rows,
-            typed: self.typed.as_deref(),
+            typed: match &self.typing {
+                Some(Typing::Seed(typed)) => Some(typed),
+                _ => None,
+            },
             paint,
             binding: self.binding,
             pointer: self.pointer,
-            controls: &self.controls,
+            controls: if self.building {
+                &self.tools
+            } else {
+                &self.controls
+            },
             settings: &self.settings,
+            building,
+            own: &own,
+            page: self.page,
+            naming: match &self.typing {
+                Some(Typing::Name(id, name)) => Some((*id, name)),
+                _ => None,
+            },
+            doomed: self.doomed,
+            on_own: self.on_own(),
         };
         self.hud.lay_out(&told, size, self.density);
+    }
+
+    /// A line about the track that is driven.
+    fn note(&self, ready: &Ready) -> String {
+        if !ready.fresh.whole() {
+            return "A try from the middle: only runs from the start count".to_owned();
+        }
+        let trying = self.trial().is_some_and(|trial| !trial.done());
+        match self.medals().map(|medals| medals.from) {
+            _ if ready.course.finish().is_none() => "Not finished yet: the road ends".to_owned(),
+            None if trying => "The drivers are trying it: medals follow".to_owned(),
+            None => "No driver comes through: it has no medals yet".to_owned(),
+            Some(Reference::Builder) if self.on_own() => "Your best time sets gold".to_owned(),
+            Some(Reference::Builder) => "Its builder's time is gold".to_owned(),
+            Some(_) => ready.note.clone(),
+        }
     }
 
     /// What the page and its checks can read (`window.game`).
@@ -925,11 +1266,15 @@ impl Game {
         let share = |run: &Run| run.car.along / run.course.length;
         serde_json::json!({
             "renderer": renderer,
-            "track": ready.map(|ready| ready.wanted.name()),
+            "track": ready.map(|ready| ready.name.clone()),
             "code": ready.map(|ready| ready.track.to_text()),
             "preparing": self.preparing.as_ref().map(|preparing| preparing.share),
             "length": ready.map(|ready| ready.course.length),
-            "medals": ready.map(|ready| ready.runs.iter().map(|r| r.time).collect::<Vec<_>>()),
+            "medals": self.medals().map(|medals| medals.times),
+            "mode": if self.building { "build" } else { "drive" },
+            "building": self.building_state(),
+            "edit_ms": self.spent.0,
+            "drive_ms": self.spent.1,
             "ticks": run.map(Run::ticks),
             "ticks_per_second": TICKS,
             "started": run.map(Run::started),
@@ -1063,17 +1408,5 @@ mod tests {
         assert_eq!(read_seed("4711"), id(4711, 2));
         assert_eq!(read_seed("4711.9"), id(4711, 4));
         assert_eq!(read_seed(""), None);
-    }
-
-    #[test]
-    fn medals_go_by_the_drivers_times() {
-        let run = |time| Recording {
-            track: 0,
-            controls: Vec::new(),
-            time,
-            splits: Vec::new(),
-        };
-        let runs = [run(300), run(200), run(100)];
-        assert_eq!([301, 300, 150, 100].map(|t| medal(&runs, t)), [0, 1, 2, 3]);
     }
 }

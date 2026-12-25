@@ -273,15 +273,62 @@ pub fn carried(parts: &[Placed], from: Spot, to: Spot) -> Vec<Placed> {
 pub fn swapped(track: &Track, at: usize, piece: u8) -> Edit {
     let old = track.parts[at];
     let new = fitting(Placed { piece, ..old });
-    let mut take = track.along(at);
-    if take.len() > 1 && take.iter().any(|&i| track.parts[i].exit() == old.at) {
-        // It goes round in a circle: only the piece itself.
-        take.truncate(1);
-    }
+    let mut take = vec![at];
+    take.extend(after(track, at));
     let rest: Vec<Placed> = take[1..].iter().map(|&i| track.parts[i]).collect();
     let mut give = vec![new];
     give.extend(carried(&rest, old.exit(), new.exit()));
     Edit::Road { take, give }
+}
+
+/// The edit that puts `piece` between the part `at` of `track` and what follows it, which moves on.
+#[must_use]
+pub fn inserted(track: &Track, at: usize, piece: u8) -> Edit {
+    let before = track.parts[at];
+    let new = fitting(Placed {
+        piece,
+        at: before.exit(),
+        ..before
+    });
+    let take = after(track, at);
+    let rest: Vec<Placed> = take.iter().map(|&i| track.parts[i]).collect();
+    // The new one comes last, so that the others keep their places in the list.
+    let mut give = carried(&rest, before.exit(), new.exit());
+    give.push(new);
+    Edit::Road { take, give }
+}
+
+/// The edit that takes the road from the part `first` to the part `last` out of `track` and closes
+/// the gap.
+#[must_use]
+pub fn closed(track: &Track, first: usize, last: usize) -> Edit {
+    let along = track.along(first);
+    let count = 1 + along.iter().position(|&i| i == last).unwrap_or(0);
+    let rest = after(track, along[count - 1]);
+    let rest: Vec<usize> = rest
+        .into_iter()
+        .filter(|i| !along[..count].contains(i))
+        .collect();
+    let parts: Vec<Placed> = rest.iter().map(|&i| track.parts[i]).collect();
+    let (from, to) = (track.parts[along[count - 1]].exit(), track.parts[first].at);
+    // What moves takes its own places again, and the last places are free.
+    let mut take = rest;
+    take.extend(&along[..count]);
+    take.sort_unstable();
+    Edit::Road {
+        take,
+        give: carried(&parts, from, to),
+    }
+}
+
+/// What follows the part `at`, unless the road goes round in a circle.
+fn after(track: &Track, at: usize) -> Vec<usize> {
+    let along = track.along(at);
+    let last = track.parts[along[along.len() - 1]];
+    if last.exit() == track.parts[at].at {
+        return Vec::new();
+    }
+    along[1..].to_vec()
 }
 
 /// The piece that goes the other way round, if there is one: `bend-2-r` for `bend-2-l`.
@@ -461,6 +508,33 @@ mod tests {
             }
         }
         assert!(draft.track().check().is_ok());
+    }
+
+    #[test]
+    fn a_piece_goes_in_between_and_out_again() {
+        let track = Builder::new(6)
+            .with("start")
+            .with("bend-2-r")
+            .with("loop-l")
+            .with("finish")
+            .track;
+        let print = track.fingerprint();
+        let mut draft = Draft::new(track);
+        let jump = Piece::number("jump-1").expect("a piece");
+        assert_eq!(draft.apply(&inserted(draft.track(), 1, jump)), Ok(true));
+        assert!(draft.track().check().is_ok());
+        let order = draft.track().along(0);
+        assert_eq!(draft.track().parts[order[2]].piece, jump);
+        let edit = closed(draft.track(), order[2], order[2]);
+        assert_eq!(draft.apply(&edit), Ok(true));
+        assert_eq!(draft.track().fingerprint(), print);
+        // Two at once, and the last one.
+        let edit = closed(draft.track(), 1, 2);
+        assert_eq!(draft.apply(&edit), Ok(true));
+        assert!(draft.track().check().is_ok() && draft.track().parts.len() == 2);
+        let edit = closed(draft.track(), 1, 1);
+        assert_eq!(draft.apply(&edit), Ok(true));
+        assert_eq!(draft.track().parts.len(), 1);
     }
 
     #[test]

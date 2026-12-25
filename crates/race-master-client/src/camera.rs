@@ -6,7 +6,7 @@
 //! picture. On level road, banks and walls the horizon stays level and nothing is turned.
 
 use race_master_sim::TICKS;
-use render_engine::glam::{Mat3, Mat4, Vec3};
+use render_engine::glam::{Mat3, Mat4, Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mount {
@@ -94,6 +94,25 @@ impl View {
             * Mat4::from_mat3(turn)
             * Mat4::from_translation(-self.eye);
         (about, Vec3::NEG_Z)
+    }
+
+    /// Where a point of the world is in a picture of `size`, if it is before the eye. For a level
+    /// horizon.
+    pub fn project(&self, point: Vec3, size: Vec2) -> Option<Vec2> {
+        let (right, way) = (self.right(), point - self.eye);
+        let up = right.cross(self.ahead);
+        let far = way.dot(self.ahead);
+        let scale = size.y / 2.0 / (self.fov / 2.0).tan();
+        let flat = Vec2::new(way.dot(right), -way.dot(up)) * scale / far;
+        (far > 0.5).then(|| size / 2.0 + flat)
+    }
+
+    /// The way from the eye through a point of the picture.
+    pub fn ray(&self, at: Vec2, size: Vec2) -> Vec3 {
+        let right = self.right();
+        let up = right.cross(self.ahead);
+        let flat = (at - size / 2.0) * (self.fov / 2.0).tan() / (size.y / 2.0);
+        (self.ahead + right * flat.x - up * flat.y).normalize()
     }
 
     pub fn right(&self) -> Vec3 {
@@ -203,6 +222,117 @@ impl Camera {
     }
 }
 
+/// The view for building: it looks at a place and turns about it.
+#[derive(Clone, Copy, Debug)]
+pub struct Crane {
+    now: Aim,
+    to: Aim,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Aim {
+    at: Vec3,
+    /// Right from north, and down from the horizon.
+    turn: f32,
+    down: f32,
+    far: f32,
+}
+
+/// Almost straight down: a camera cannot look along its own up.
+const ABOVE: f32 = 1.5;
+const SIDE: f32 = 0.10;
+
+impl Crane {
+    pub fn new(at: Vec3, turn: f32) -> Self {
+        let aim = Aim {
+            at,
+            turn,
+            down: 0.62,
+            far: 190.0,
+        };
+        Self { now: aim, to: aim }
+    }
+
+    /// Turns by a drag of so many layout pixels.
+    pub fn turn(&mut self, by: Vec2) {
+        self.to.turn += by.x * 0.006;
+        self.to.down = (self.to.down + by.y * 0.006).clamp(SIDE, ABOVE);
+    }
+
+    /// Slides over the sea, to the right and ahead as it is seen, in shares of the distance.
+    pub fn slide(&mut self, by: Vec2) {
+        let (sin, cos) = self.to.turn.sin_cos();
+        let by = by * self.to.far;
+        let at = self.to.at + Vec3::new(cos * by.x + sin * by.y, 0.0, sin * by.x - cos * by.y);
+        self.to.at = at.clamp(Vec3::splat(-4200.0), Vec3::splat(4200.0));
+    }
+
+    /// Nearer by so many steps of the wheel.
+    pub fn zoom(&mut self, steps: f32) {
+        self.to.far = (self.to.far * (-0.14 * steps).exp()).clamp(24.0, 2400.0);
+    }
+
+    pub fn look_at(&mut self, at: Vec3) {
+        self.to.at = at;
+    }
+
+    /// Shows a ball of this size.
+    pub fn show(&mut self, at: Vec3, radius: f32) {
+        self.to.at = at;
+        self.to.far = (radius * 2.3).clamp(120.0, 2400.0);
+    }
+
+    /// From above, or back.
+    pub fn above(&mut self) {
+        self.to.down = if self.to.down > 1.3 { 0.62 } else { ABOVE };
+    }
+
+    /// From the side, or back.
+    pub fn side(&mut self) {
+        self.to.down = if self.to.down < 0.2 { 0.62 } else { SIDE };
+    }
+
+    /// Right from north, in radians.
+    pub fn turned(&self) -> f32 {
+        self.now.turn
+    }
+
+    pub fn follow(&mut self, seconds: f32) -> View {
+        let share = 1.0 - (-12.0 * seconds).exp();
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        let (now, to) = (self.now, self.to);
+        self.now = Aim {
+            at: now.at.lerp(to.at, share),
+            turn: mix(now.turn, to.turn),
+            down: mix(now.down, to.down),
+            far: mix(now.far, to.far),
+        };
+        self.view()
+    }
+
+    pub fn view(&self) -> View {
+        let Aim {
+            at,
+            turn,
+            down,
+            far,
+        } = self.now;
+        let ahead = Vec3::new(
+            turn.sin() * down.cos(),
+            -down.sin(),
+            -turn.cos() * down.cos(),
+        );
+        // It stays out of the water.
+        let eye = (at - ahead * far).max(Vec3::new(f32::MIN, 3.0, f32::MIN));
+        View::level(eye, eye + ahead, 0.85)
+    }
+
+    /// Is where it goes, at once.
+    pub fn arrive(&mut self) {
+        self.now = self.to;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +357,23 @@ mod tests {
             // What was up for the view is up on the picture.
             assert!((tilt.transform_vector3(up) - Vec3::Y).length() < 1e-5);
         }
+    }
+
+    #[test]
+    fn a_ray_goes_through_the_point_that_is_seen_there() {
+        let mut crane = Crane::new(Vec3::new(100.0, 24.0, -50.0), 0.7);
+        crane.turn(Vec2::new(30.0, 40.0));
+        crane.zoom(2.0);
+        let view = crane.follow(0.1);
+        let size = Vec2::new(1280.0, 720.0);
+        for at in [Vec2::new(200.0, 100.0), Vec2::new(900.0, 700.0)] {
+            let seen = view.project(view.eye + view.ray(at, size) * 70.0, size);
+            assert!(
+                seen.is_some_and(|seen| seen.distance(at) < 0.05),
+                "{seen:?}"
+            );
+        }
+        assert!(view.project(view.eye - view.ahead, size).is_none());
     }
 
     #[test]

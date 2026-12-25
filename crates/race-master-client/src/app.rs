@@ -2,16 +2,16 @@
 //! draws a frame whenever the display wants one.
 
 use crate::audio::Sounds;
-use crate::game::{Game, Options};
+use crate::game::{Game, Options, Press};
 use crate::gpu::Gpu;
 use render_engine::glam::Vec2;
 use std::sync::Arc;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{Key, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 /// The GPU, and the archive of the models.
@@ -70,12 +70,21 @@ impl App {
         window.request_redraw();
     }
 
-    fn button(&mut self, button: MouseButton) {
-        if let Some((_, game)) = &mut self.playing {
-            game.unlock_sound();
-            if button == MouseButton::Left {
-                game.press(self.pointer);
-            }
+    fn button(&mut self, button: MouseButton, down: bool) {
+        let Some((gpu, game)) = &mut self.playing else {
+            return;
+        };
+        game.unlock_sound();
+        let press = match button {
+            MouseButton::Left => Press::Left,
+            MouseButton::Right => Press::Right,
+            MouseButton::Middle => Press::Middle,
+            _ => return,
+        };
+        if down {
+            game.press(gpu, self.pointer, press);
+        } else {
+            game.release();
         }
     }
 }
@@ -149,11 +158,24 @@ impl ApplicationHandler<GpuReady> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.draw(event_loop),
-            WindowEvent::MouseInput {
-                button,
-                state: ElementState::Pressed,
-                ..
-            } => self.button(button),
+            WindowEvent::MouseInput { button, state, .. } => {
+                self.button(button, state.is_pressed());
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if let Some((_, game)) = &mut self.playing {
+                    game.wheel(match delta {
+                        MouseScrollDelta::LineDelta(_, lines) => lines,
+                        #[allow(clippy::cast_possible_truncation)]
+                        MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 100.0,
+                    });
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowEvent::DroppedFile(path) => {
+                if let Err(error) = crate::exchange::drop(&path) {
+                    crate::log(&error);
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = point(position);
                 if let Some((_, game)) = &mut self.playing {
@@ -167,16 +189,20 @@ impl ApplicationHandler<GpuReady> for App {
                     let down = event.state.is_pressed();
                     if down {
                         game.unlock_sound();
-                        if !event.repeat && game.type_key(code) {
+                        if game.type_key(code, event.text.as_deref()) {
                             return;
                         }
                     }
-                    game.controls().key(code, down, event.repeat);
+                    let written = match &event.logical_key {
+                        Key::Character(letters) => letters.chars().next(),
+                        _ => None,
+                    };
+                    game.key(code, written, down, event.repeat);
                 }
             }
             WindowEvent::Focused(false) => {
                 if let Some((_, game)) = &mut self.playing {
-                    game.controls().release_all();
+                    game.release_all();
                 }
             }
             _ => {}

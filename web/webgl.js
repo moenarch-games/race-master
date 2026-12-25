@@ -36,6 +36,15 @@ export function grade(temperature, saturation, contrast) {
   lane.grade = { global: { temperature }, shadows: section, midtones: section, highlights: section };
 }
 
+/** The palette's pictures: sRGB rows, `width` across, each picture `wide` by `high`. */
+export function pictures(pixels, width, wide, high) {
+  const sheet = document.createElement("canvas");
+  sheet.width = width;
+  sheet.height = pixels.length / 4 / width;
+  sheet.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pixels), width), 0, 0);
+  lane.pictures = { sheet, wide, high, columns: width / wide };
+}
+
 export function draw(commands, data, sceneJson, items, width, height) {
   const { renderer, mirror, camera, world, engine, scene } = lane;
   if (renderer.domElement.width !== width || renderer.domElement.height !== height) {
@@ -77,6 +86,11 @@ function paint(ctx, items, width, height) {
     if (tag < 0) {
       ctx.font = `600 ${w}px "Barlow Semi Condensed"`;
       ctx.fillText(String.fromCodePoint(-tag), x, y);
+    } else if (tag > 0) {
+      const { sheet, wide, high, columns } = lane.pictures;
+      ctx.globalAlpha = a;
+      ctx.drawImage(sheet, ((tag - 1) % columns) * wide, Math.floor((tag - 1) / columns) * high, wide, high, x, y, w, h);
+      ctx.globalAlpha = 1;
     } else {
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, radius);

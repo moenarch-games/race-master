@@ -1,6 +1,7 @@
 //! Window, page and offscreen rendering through render-engine: WebGPU or a native backend, and
 //! in a browser without WebGPU the engine's WebGL 2 mirror ([`webgl`]).
 
+use crate::pictures::Sheet;
 use crate::ui::{Atlas, Item};
 use render_engine::grading::ColorGrading;
 use render_engine::renderer::{
@@ -344,6 +345,20 @@ impl Gpu {
                 grading.global.temperature,
                 grading.midtones.saturation,
                 grading.midtones.contrast,
+            ),
+        }
+    }
+
+    /// Takes the pictures the UI shows.
+    pub fn set_pictures(&mut self, sheet: &Sheet) {
+        match &mut self.output {
+            Output::Device(gpu) => gpu.ui.show(&mut self.world, sheet),
+            #[cfg(target_arch = "wasm32")]
+            Output::WebGl(_) => webgl::pictures(
+                &sheet.pixels,
+                sheet.size.0,
+                crate::pictures::WIDTH,
+                crate::pictures::HEIGHT,
             ),
         }
     }

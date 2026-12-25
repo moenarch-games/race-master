@@ -22,11 +22,51 @@ pub const CAMERA: &str = "view.camera";
 pub const GHOST: &str = "view.ghost";
 pub const NEXT: &str = "track.next";
 pub const MENU: &str = "menu.toggle";
-const STICK: &str = "stick.steer";
+/// Between driving a track and building it.
+pub const BUILD: &str = "mode.build";
+/// The axes of both sticks: the first one steers.
+const STICKS: [&str; 4] = ["stick.x", "stick.y", "stick.turn", "stick.tilt"];
 
-/// The actions: name, title, keys, gamepad buttons (as browsers number them). The triggers
+pub const LAY: &str = "build.lay";
+pub const UNLAY: &str = "build.unlay";
+pub const UNDO: &str = "build.undo";
+pub const REDO: &str = "build.redo";
+pub const PREVIOUS: &str = "piece.previous";
+pub const FOLLOWING: &str = "piece.following";
+pub const ROW_UP: &str = "piece.up";
+pub const ROW_DOWN: &str = "piece.down";
+pub const TURN_LEFT: &str = "piece.turn-left";
+pub const TURN_RIGHT: &str = "piece.turn-right";
+pub const MIRROR: &str = "piece.mirror";
+pub const RAISE: &str = "piece.raise";
+pub const LOWER: &str = "piece.lower";
+pub const SURFACE: &str = "piece.surface";
+pub const RAILS: &str = "piece.rails";
+pub const REMOVE: &str = "build.remove";
+pub const COPY: &str = "build.copy";
+pub const MOVE: &str = "build.move";
+pub const STRETCH: &str = "build.stretch";
+pub const NEXT_END: &str = "build.next-end";
+pub const HERE: &str = "mode.drive-here";
+pub const ABOVE: &str = "look.above";
+pub const SIDE: &str = "look.side";
+pub const TO_END: &str = "look.end";
+pub const NORTH: &str = "look.forward";
+pub const SOUTH: &str = "look.back";
+pub const WEST: &str = "look.left";
+pub const EAST: &str = "look.right";
+
+/// Name, title, keys and gamepad buttons (as browsers number them) of an action.
+type Action = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [u16],
+);
+
+/// The actions while driving: name, title, keys, gamepad buttons (as browsers number them). The triggers
 /// accelerate and brake as far as they are pulled.
-pub const CATALOG: [(&str, &str, &[&str], &[u16]); 10] = [
+pub const CATALOG: [Action; 11] = [
     (LEFT, "Steer left", &["ArrowLeft", "KeyA"], &[14]),
     (RIGHT, "Steer right", &["ArrowRight", "KeyD"], &[15]),
     (FASTER, "Accelerate", &["ArrowUp", "KeyW"], &[0]),
@@ -42,6 +82,42 @@ pub const CATALOG: [(&str, &str, &[&str], &[u16]); 10] = [
     (GHOST, "Other ghost", &["KeyG"], &[4]),
     (NEXT, "Next track", &["KeyN"], &[8]),
     (MENU, "Menu", &["Escape"], &[9]),
+    (BUILD, "Build on this track", &["KeyB"], &[13]),
+];
+
+/// The actions while building.
+pub const BUILDING: [Action; 31] = [
+    (LAY, "Lay the piece", &["Space", "Enter"], &[0]),
+    (UNLAY, "Take the last piece off", &["Backspace"], &[1]),
+    (UNDO, "Undo", &["KeyZ"], &[2]),
+    (REDO, "Do again", &["KeyY"], &[]),
+    (BUILD, "Drive", &["KeyB"], &[3]),
+    (PREVIOUS, "Piece before", &["ArrowLeft"], &[4]),
+    (FOLLOWING, "Next piece", &["ArrowRight"], &[5]),
+    (ROW_UP, "Row above", &["ArrowUp"], &[]),
+    (ROW_DOWN, "Row below", &["ArrowDown"], &[]),
+    (TURN_LEFT, "Turn left", &["KeyQ"], &[14]),
+    (TURN_RIGHT, "Turn right", &["KeyE"], &[15]),
+    (MIRROR, "The other way round", &["KeyX"], &[]),
+    (RAISE, "Higher", &["KeyR"], &[12]),
+    (LOWER, "Lower", &["KeyF"], &[13]),
+    (SURFACE, "Tarmac or dirt", &["KeyT"], &[]),
+    (RAILS, "Rails", &["KeyG"], &[]),
+    (REMOVE, "Take out", &["Delete"], &[]),
+    (COPY, "Copy", &["KeyC"], &[]),
+    (MOVE, "Move", &["KeyM"], &[]),
+    (STRETCH, "A stretch by the machine", &["KeyN"], &[10]),
+    (NEXT_END, "Other open end", &["Tab"], &[]),
+    (HERE, "Drive from here", &["KeyH"], &[]),
+    (ABOVE, "From above", &["KeyO"], &[8]),
+    (SIDE, "From the side", &["KeyI"], &[]),
+    (TO_END, "To the open end", &["KeyP"], &[11]),
+    (NORTH, "Look farther ahead", &["KeyW"], &[]),
+    (SOUTH, "Look farther back", &["KeyS"], &[]),
+    (WEST, "Look farther left", &["KeyA"], &[]),
+    (EAST, "Look farther right", &["KeyD"], &[]),
+    (MENU, "Let go, menu", &["Escape"], &[9]),
+    (NEXT, "Next track", &[], &[]),
 ];
 const LEFT_TRIGGER: usize = 6;
 const RIGHT_TRIGGER: usize = 7;
@@ -68,8 +144,8 @@ fn button(button: u16) -> InputStroke {
     })
 }
 
-fn registry() -> ActionRegistry {
-    let actions = CATALOG.iter().map(|&(id, title, keys, buttons)| {
+fn registry(catalog: &[Action]) -> ActionRegistry {
+    let actions = catalog.iter().map(|&(id, title, keys, buttons)| {
         let strokes = keys.iter().map(|code| key(code));
         let strokes = strokes.chain(buttons.iter().map(|&b| button(b)));
         ActionDefinition {
@@ -98,6 +174,7 @@ fn registry() -> ActionRegistry {
 }
 
 pub struct Controls {
+    catalog: &'static [Action],
     runtime: InputRuntime,
     held: SemanticControlState,
     pressed: Vec<String>,
@@ -112,8 +189,9 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new(profile: Option<Profile>) -> Self {
-        let registry = registry();
+    /// For one of the catalogs, with the player's own bindings.
+    pub fn new(catalog: &'static [Action], profile: Option<Profile>) -> Self {
+        let registry = registry(catalog);
         let mut runtime =
             InputRuntime::new(registry.clone(), profile, InputRuntimeOptions::default());
         if !runtime.validation_report().valid {
@@ -126,19 +204,23 @@ impl Controls {
             "the catalog is invalid: {:?}",
             report.diagnostics
         );
-        let stick = GamepadAnalogBinding {
-            action: STICK.to_owned(),
-            gamepad: None,
-            deadzone: Some(0.12),
-            // Fine near the middle.
-            exponent: Some(1.4),
-            sensitivity: None,
-            axes: GamepadAxes::Scalar { axis: 0 },
-        };
-        let kinds = [(STICK.to_owned(), AnalogActionKind::Axis1D)];
+        let sticks = STICKS
+            .iter()
+            .zip(0..)
+            .map(|(&stick, axis)| GamepadAnalogBinding {
+                action: stick.to_owned(),
+                gamepad: None,
+                deadzone: Some(0.12),
+                // Fine near the middle.
+                exponent: Some(1.4),
+                sensitivity: None,
+                axes: GamepadAxes::Scalar { axis },
+            });
+        let kinds = STICKS.map(|stick| (stick.to_owned(), AnalogActionKind::Axis1D));
         Self {
+            catalog,
             buttons: GamepadPoller::new(runtime.effective_bindings()),
-            sticks: GamepadAnalogPoller::new(vec![stick]),
+            sticks: GamepadAnalogPoller::new(sticks.collect()),
             analog: AnalogInputController::new(kinds).expect("a stick"),
             runtime,
             held: SemanticControlState::new(),
@@ -202,13 +284,27 @@ impl Controls {
         std::mem::take(&mut self.pressed)
     }
 
+    /// How far a stick is pushed: the left one across and down, then the right one.
+    pub fn axis(&self, axis: usize) -> f32 {
+        match self.analog.value(STICKS[axis]) {
+            Ok(AnalogValue::Axis1D(value)) => value as f32,
+            _ => 0.0,
+        }
+    }
+
+    pub fn held(&self, action: &str) -> bool {
+        self.held.is_held(action)
+    }
+
+    /// How far the right trigger is pulled more than the left.
+    pub fn trigger(&self) -> f32 {
+        self.triggers[1] - self.triggers[0]
+    }
+
     /// Steering (right positive, −1 to 1), throttle and brake (0 to 1).
     pub fn drive(&self, stick_gain: f32) -> (f32, f32, f32) {
         let held = |action| f32::from(u8::from(self.held.is_held(action)));
-        let stick = match self.analog.value(STICK) {
-            Ok(AnalogValue::Axis1D(value)) => value as f32 * stick_gain,
-            _ => 0.0,
-        };
+        let stick = self.axis(0) * stick_gain;
         let steer = held(RIGHT) - held(LEFT) + stick;
         let [brake, throttle] = self.triggers;
         (
@@ -251,7 +347,7 @@ impl Controls {
                 priority: 0,
             });
         }
-        let profile = profile_from_bindings(&registry(), &bindings, "player");
+        let profile = profile_from_bindings(&registry(self.catalog), &bindings, "player");
         self.wear(Some(profile.clone()));
         profile
     }
@@ -280,6 +376,8 @@ fn name(stroke: &InputStroke) -> String {
             "ArrowUp" => "Up".to_owned(),
             "ArrowDown" => "Down".to_owned(),
             "Escape" => "Esc".to_owned(),
+            "Delete" => "Del".to_owned(),
+            "Backspace" => "Back".to_owned(),
             value => value
                 .strip_prefix("Key")
                 .or_else(|| value.strip_prefix("Digit"))
@@ -306,7 +404,7 @@ mod tests {
 
     #[test]
     fn keys_and_gamepads_drive() {
-        let mut controls = Controls::new(None);
+        let mut controls = Controls::new(&CATALOG, None);
         controls.key(KeyCode::KeyR, true, false);
         controls.key(KeyCode::KeyR, true, true);
         controls.key(KeyCode::ArrowRight, true, false);
@@ -342,8 +440,18 @@ mod tests {
     }
 
     #[test]
+    fn building_has_its_own_keys() {
+        let mut controls = Controls::new(&BUILDING, None);
+        controls.key(KeyCode::Space, true, false);
+        controls.key(KeyCode::KeyW, true, false);
+        assert_eq!(controls.take_pressed(), [LAY, NORTH]);
+        assert!(controls.held(NORTH) && !controls.held(SOUTH));
+        assert_eq!(controls.name_of(UNDO), "Z");
+    }
+
+    #[test]
     fn a_key_can_be_given_to_another_action() {
-        let mut controls = Controls::new(None);
+        let mut controls = Controls::new(&CATALOG, None);
         // R was for starting over.
         let profile = controls.bind(CAMERA, KeyCode::KeyR);
         controls.key(KeyCode::KeyR, true, false);
@@ -351,7 +459,7 @@ mod tests {
         controls.bind(RESTART, KeyCode::KeyJ);
         assert_eq!(controls.name_of(RESTART), "J");
         // It lasts, and it can be undone.
-        let mut later = Controls::new(Some(profile));
+        let mut later = Controls::new(&CATALOG, Some(profile));
         later.key(KeyCode::KeyR, true, false);
         assert_eq!(later.take_pressed(), [CAMERA]);
         later.reset();

@@ -28,7 +28,11 @@ serde_json.workspace = true
 # Linux builds need ALSA headers (libasound2-dev) for kira's cpal output.
 game-audio = { workspace = true, features = ["kira"] }
 pollster = "1.0.1"
+# Links to tracks, on the clipboard.
+arboard = { version = "3.7.0", default-features = false }
 png = "0.18.1"
+# The names of keys in the scripts that offscreen pictures are made with.
+winit = { version = "0.30.13", features = ["serde"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 game-audio = { workspace = true, features = ["web"] }

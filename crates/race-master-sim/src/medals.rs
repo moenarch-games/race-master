@@ -107,6 +107,24 @@ impl Trial {
         }
     }
 
+    /// Of a track whose drivers are known to finish.
+    #[must_use]
+    pub fn driven(track: Track, fresh: Run, runs: Vec<Recording>) -> Self {
+        Self {
+            drivers: runs.into_iter().map(Ok).collect(),
+            ..Self::new(track, fresh, None)
+        }
+    }
+
+    /// The medals, once it is done; `builder` is a time of the builder's own, if it is not the run
+    /// that came with the track.
+    #[must_use]
+    pub fn medals(&self, builder: Option<u32>) -> Option<Medals> {
+        let shown = self.shown.as_ref().and_then(|run| run.as_ref().ok());
+        let builder = builder.or(shown.map(|run| run.time));
+        self.done().then(|| Medals::of(&self.drivers, builder))?
+    }
+
     #[must_use]
     pub fn done(&self) -> bool {
         self.proof.is_none() && self.drivers.len() == SKILLS.len()

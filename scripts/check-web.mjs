@@ -1,6 +1,6 @@
 // Opens the built page (or --url) in headless Chromium, drives off by the keyboard, starts over, goes
-// to another view and through the menu, then lets the machine driver bring a track to the finish, and
-// saves pictures.
+// to another view and through the menu, lets the machine driver bring a track to the finish, builds a
+// track piece by piece, drives it, opens it again from its link and from the list, and saves pictures.
 //
 //   scripts/build-web.sh && node scripts/check-web.mjs OUT [--url URL] [--renderer webgl2]
 //
@@ -71,12 +71,22 @@ const until = async (what, test, most = 600_000) => {
     await page.waitForTimeout(100);
   }
 };
+// The number a piece has in the palette's buttons.
+const { pieces } = JSON.parse(await readFile(path.join(root, "../../crates/race-master-sim/src/pieces.json"), "utf8"));
+const lay = async (id, count) => {
+  await press(`Tile(${pieces.findIndex((piece) => piece.id === id)})`);
+  await until(`${id} in the hand`, (s) => s.building.ghost?.piece === id && s.building.ghost.joined);
+  await page.keyboard.press("Space", { delay: 20 });
+  return until(`${id} on the track`, (s) => s.building.pieces === count);
+};
 const picture = (name) => page.screenshot({ path: path.join(out, `${name}.png`), timeout: 120_000 });
 const press = async (button) => {
   const at = (await until(`the button ${button}`, (s) => s.buttons[button])).buttons[button];
   await page.mouse.click(...at, { delay: 20 });
 };
 const told = (s) => JSON.stringify({ ...s, buttons: undefined, code: undefined });
+// Where the browser does not let the page write to the clipboard, the page shows the link instead.
+page.on("dialog", (dialog) => dialog.dismiss());
 
 try {
   const start = Date.now();
@@ -123,6 +133,59 @@ try {
   const seed = await until("a track from a seed", (s) => s.track && s.preparing === null);
   console.log("from a seed:", told(seed));
   await picture("seed");
+
+  // A track is built: a start is there, and every piece offers itself at the open end.
+  await page.goto(`${base}&build=new`);
+  await until("the editor", (s) => s.mode === "build" && s.building.pieces === 1);
+  let count = 1;
+  for (const id of ["boost", "straight-2", "loop-r", "straight-2", "jump-1"]) {
+    count += 1;
+    const laid = await lay(id, count);
+    console.log(`${id}: laid in ${laid.edit_ms.toFixed(1)} ms`);
+  }
+  await picture("building");
+  // Half built, it can be driven already, and one key leads back.
+  await page.keyboard.press("KeyB", { delay: 20 });
+  const tried = await until("driving the unfinished track", (s) => s.mode === "drive" && s.length > 300);
+  console.log(`driving after ${tried.drive_ms.toFixed(1)} ms`);
+  await page.keyboard.down("ArrowUp");
+  await until("moving", (s) => s.started && s.speed > 15);
+  await page.keyboard.up("ArrowUp");
+  await picture("trying");
+  await page.keyboard.press("KeyB", { delay: 20 });
+  await until("the editor again", (s) => s.mode === "build" && s.building.pieces === count);
+  // Backspace and undo, then the finish.
+  await page.keyboard.press("Backspace", { delay: 20 });
+  await until("one piece less", (s) => s.building.pieces === count - 1);
+  await page.keyboard.press("KeyZ", { delay: 20 });
+  await until("the piece again", (s) => s.building.pieces === count);
+  await lay("finish", count + 1);
+  const built = await until("the drivers' times", (s) => s.building.ready && s.building.medals);
+  console.log("built:", JSON.stringify(built.building));
+  await picture("built");
+  await press("Share");
+  const { link, code } = (await until("the link", (s) => s.building.link)).building;
+  console.log(`a link of ${link.length} characters`);
+
+  // Somebody else opens the link, and a driver comes to the finish in the time the builder saw.
+  await page.goto("about:blank");
+  await page.goto(`${base}&drive=gold${new URL(link).hash}`);
+  const opened = await until("the track from the link", (s) => s.track && s.preparing === null);
+  if (opened.code !== code) throw new Error(`the link carries ${opened.code}, not ${code}`);
+  const run = await until("its finish", (s) => s.finished && s.medals);
+  if (run.finished !== built.building.medals[2]) throw new Error(`${run.finished} against ${built.building.medals}`);
+  if (run.track !== built.building.name) throw new Error(`it is called ${run.track}`);
+  await picture("sent");
+
+  // The builder's own list has it too.
+  await page.goto("about:blank");
+  await page.goto(`${base}&own=1`);
+  const own = await until("the own track", (s) => s.track === built.building.name && s.length);
+  if (own.code !== code) throw new Error("the shelf has another track");
+  await page.keyboard.press("Escape", { delay: 20 });
+  await press("Tab(Build)");
+  await until("the list", (s) => s.buttons["Own(1)"]);
+  await picture("list");
 } catch (error) {
   problems.push(String(error));
   await picture("failed").catch(() => {});

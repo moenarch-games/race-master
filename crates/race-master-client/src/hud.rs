@@ -1,6 +1,10 @@
 //! The HUD: the clock and the splits, the times to beat, the speed, what the finish came to, and
 //! the menu with the tracks, the options and the keys. It is laid out anew every frame.
 
+mod build;
+
+pub use build::{Building, OwnRow, ROWS};
+
 use crate::controls::{self, Controls};
 use crate::models;
 use crate::prepare::LEVEL_NAMES;
@@ -29,12 +33,39 @@ pub enum Button {
     /// Press a key for the action of this number.
     Bind(usize),
     DefaultKeys,
+    /// To the car, the menu, and the link of the track that is being built.
+    Drive,
+    Menu,
+    Share,
+    /// A piece of the palette, and a thing that stands around a track.
+    Tile(u8),
+    Thing(u8),
+    /// The palette with the road's pieces, or with what stands around it.
+    Around(bool),
+    /// How hard the generator's stretches are.
+    Harder,
+    New,
+    /// Build on the track that is driven.
+    Change,
+    OpenFile,
+    OpenText,
+    /// Drive, build on, send, save, name, double and delete one of the player's tracks.
+    Own(u64),
+    Build(u64),
+    Link(u64),
+    File(u64),
+    Name(u64),
+    Double(u64),
+    Delete(u64),
+    /// Leaf through them.
+    Page(i32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Tracks,
+    Build,
     Options,
 }
 
@@ -99,6 +130,17 @@ pub struct Shown<'a> {
     pub pointer: Vec2,
     pub controls: &'a Controls,
     pub settings: &'a Settings,
+    /// Somebody builds instead of driving.
+    pub building: Option<Building<'a>>,
+    /// The player's own tracks, and which page of them.
+    pub own: &'a [OwnRow],
+    pub page: usize,
+    /// The one that gets another name, as far as it is typed.
+    pub naming: Option<(u64, &'a str)>,
+    /// The one that a second click deletes.
+    pub doomed: Option<u64>,
+    /// The track that is driven is one of them.
+    pub on_own: bool,
 }
 
 #[derive(Default)]
@@ -246,6 +288,26 @@ impl Hud {
         // The layout is made for 1280×720 and shrinks with the frame, down to what can be read.
         let room = (size.x / density / 1280.0).min(size.y / density / 720.0);
         self.scale = density * room.clamp(0.62, 1.6) * shown.settings.share(Setting::HudSize);
+        if let Some(building) = &shown.building {
+            self.building(shown, building, size);
+        } else {
+            self.driving(shown, size);
+        }
+        if let Some((notice, share)) = shown.notice {
+            // The middle belongs to the piece in the hand while somebody builds.
+            let high = if shown.building.is_some() { 0.17 } else { 0.30 };
+            let at = Vec2::new(size.x / 2.0, size.y * high);
+            let wide = self.wide(notice, 19.0) + 40.0 * self.scale;
+            let panel = Vec2::new(wide, 40.0 * self.scale);
+            self.rect(at - panel / 2.0, panel, 6.0, faint(PANEL, share * 0.9));
+            self.text(notice, at, 19.0, faint(INK, share), Side::Middle);
+        }
+        if let Some(tab) = shown.menu {
+            self.menu(shown, tab, size);
+        }
+    }
+
+    fn driving(&mut self, shown: &Shown, size: Vec2) {
         self.track(shown);
         self.buttons_beside(shown, size);
         if let Some(share) = shown.preparing {
@@ -259,16 +321,6 @@ impl Hud {
                 None if !shown.started => self.hints(shown, size),
                 _ => {}
             }
-        }
-        if let Some((notice, share)) = shown.notice {
-            let at = Vec2::new(size.x / 2.0, size.y * 0.30);
-            let wide = self.wide(notice, 19.0) + 40.0 * self.scale;
-            let panel = Vec2::new(wide, 40.0 * self.scale);
-            self.rect(at - panel / 2.0, panel, 6.0, faint(PANEL, share * 0.9));
-            self.text(notice, at, 19.0, faint(INK, share), Side::Middle);
-        }
-        if let Some(tab) = shown.menu {
-            self.menu(shown, tab, size);
         }
     }
 
@@ -289,7 +341,11 @@ impl Hud {
         let s = self.scale;
         let button = Vec2::new(92.0 * s, 30.0 * s);
         let mut at = Vec2::new(size.x - button.x - 18.0 * s, 18.0 * s);
-        for (label, action) in [("Menu", controls::MENU), ("Next", controls::NEXT)] {
+        for (label, action) in [
+            ("Menu", controls::MENU),
+            ("Next", controls::NEXT),
+            ("Build", controls::BUILD),
+        ] {
             self.push(
                 label,
                 at,
@@ -428,6 +484,7 @@ impl Hud {
             (name(controls::BRAKE), "brake"),
             (name(controls::RESTART), "start over"),
             (name(controls::BACK), "back to the checkpoint"),
+            (name(controls::BUILD), "build"),
         ];
         let width = |hud: &Self, key: &str, what: &str| {
             hud.wide(key, 15.0) + 16.0 * s + 8.0 * s + hud.wide(what, 16.0) + 24.0 * s
@@ -523,11 +580,17 @@ impl Hud {
         let from = Vec2::new(middle - button.x - gap / 2.0, at.y + panel.y - 50.0 * s);
         let label = |what: &str, action| format!("{what}  ({})", shown.controls.name_of(action));
         let again = label("Again", controls::RESTART);
-        let next = label("Next", controls::NEXT);
+        // From one's own track the way leads back to building it.
+        let (what, on) = if shown.on_own {
+            ("Build", controls::BUILD)
+        } else {
+            ("Next", controls::NEXT)
+        };
+        let next = label(what, on);
         let restart = Button::Action(controls::RESTART);
         self.push(&again, from, button, false, shown.pointer, restart);
         let beside = from + Vec2::new(button.x + gap, 0.0);
-        let on = Button::Action(controls::NEXT);
+        let on = Button::Action(on);
         self.push(&next, beside, button, true, shown.pointer, on);
     }
 
@@ -552,8 +615,9 @@ impl Hud {
         let button = Vec2::new(112.0 * s, 32.0 * s);
         let mut x = right - button.x;
         for (label, on, what) in [
-            ("Drive", false, Button::Action(controls::MENU)),
+            ("Close", false, Button::Action(controls::MENU)),
             ("Options", tab == Tab::Options, Button::Tab(Tab::Options)),
+            ("Build", tab == Tab::Build, Button::Tab(Tab::Build)),
             ("Tracks", tab == Tab::Tracks, Button::Tab(Tab::Tracks)),
         ] {
             let place = Vec2::new(x, at.y + 22.0 * s);
@@ -563,6 +627,7 @@ impl Hud {
         let top = at.y + 84.0 * s;
         match tab {
             Tab::Tracks => self.tracks(shown, (left, right), top),
+            Tab::Build => self.own_tracks(shown, (left, right), top),
             Tab::Options => self.options(shown, (left, right), top),
         }
     }
@@ -622,7 +687,7 @@ impl Hud {
         let hint = if on {
             "A number, then the level 1 to 5 after a dot (4711.3), then Enter"
         } else {
-            "The page's address leads to the track you drive: send it to somebody."
+            "The page's address leads to the track you drive. Your own are under Build."
         };
         let below = Vec2::new(left, at.y + 54.0 * s);
         self.text(hint, below, 14.0, FADED, Side::Left);
@@ -695,7 +760,10 @@ mod tests {
 
     #[test]
     fn everything_can_be_clicked_at_every_size() {
-        let (controls, settings) = (Controls::new(None), Settings::open(false));
+        let (controls, settings) = (
+            Controls::new(&controls::CATALOG, None),
+            Settings::open(false),
+        );
         let series = vec![
             Row {
                 name: "Slack Water".to_owned(),
@@ -704,6 +772,15 @@ mod tests {
             };
             10
         ];
+        let own: Vec<OwnRow> = (0..12)
+            .map(|id| OwnRow {
+                id,
+                name: "A track with a rather long name".to_owned(),
+                pieces: 200,
+                best: Some((12_345, 3)),
+                driven: false,
+            })
+            .collect();
         let result = Result {
             ticks: 5000,
             medal: 3,
@@ -715,7 +792,12 @@ mod tests {
             (Vec2::new(3840.0, 2160.0), 2.0),
             (Vec2::new(960.0, 540.0), 1.0),
         ] {
-            for menu in [None, Some(Tab::Tracks), Some(Tab::Options)] {
+            for menu in [
+                None,
+                Some(Tab::Tracks),
+                Some(Tab::Build),
+                Some(Tab::Options),
+            ] {
                 let mut hud = Hud::default();
                 hud.lay_out(
                     &Shown {
@@ -742,6 +824,12 @@ mod tests {
                         pointer: Vec2::ZERO,
                         controls: &controls,
                         settings: &settings,
+                        building: None,
+                        own: &own,
+                        page: 0,
+                        naming: None,
+                        doomed: None,
+                        on_own: false,
                     },
                     size,
                     density,
@@ -755,6 +843,14 @@ mod tests {
                         .chain((0..5).map(Button::Any))
                         .chain([Button::Seed, Button::Tab(Tab::Options)])
                         .collect(),
+                    Some(Tab::Build) => vec![
+                        Button::New,
+                        Button::OpenText,
+                        Button::Own(7),
+                        Button::Build(7),
+                        Button::Delete(0),
+                        Button::Page(1),
+                    ],
                     Some(Tab::Options) => Setting::ALL
                         .iter()
                         .flat_map(|&s| [Button::Option(s, 1), Button::Option(s, -1)])
@@ -769,6 +865,81 @@ mod tests {
                     assert!(inside && region.to.cmple(size).all(), "{button:?} {size}");
                     assert_eq!(hud.button(middle), Some(button), "{size}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn building_fits_at_every_size() {
+        use crate::build::Builder;
+        let (tools, settings) = (
+            Controls::new(&controls::BUILDING, None),
+            Settings::open(false),
+        );
+        let mut builder = Builder::new(1, "Ring".to_owned(), Builder::fresh());
+        for (size, density) in [
+            (Vec2::new(1280.0, 720.0), 1.0),
+            (Vec2::new(960.0, 540.0), 1.0),
+            (Vec2::new(3840.0, 2160.0), 2.0),
+        ] {
+            for (around, chosen) in [(false, vec![]), (false, vec![0]), (true, vec![])] {
+                builder.chosen = chosen.clone();
+                builder.play(0.01, &tools, size, false);
+                let view = builder.crane.view();
+                let mut hud = Hud::default();
+                hud.lay_out(
+                    &Shown {
+                        name: "",
+                        note: "",
+                        preparing: None,
+                        ticks: 0,
+                        started: false,
+                        split: None,
+                        checkpoints: (0, 0),
+                        speed: 0.0,
+                        progress: 0.0,
+                        ghosts: &[],
+                        medals: None,
+                        best: None,
+                        rival: "",
+                        result: None,
+                        notice: None,
+                        menu: None,
+                        series: &[],
+                        typed: None,
+                        paint: "",
+                        binding: None,
+                        pointer: Vec2::ZERO,
+                        controls: &tools,
+                        settings: &settings,
+                        building: Some(Building {
+                            builder: &builder,
+                            view: &view,
+                            own: None,
+                            around,
+                        }),
+                        own: &[],
+                        page: 0,
+                        naming: None,
+                        doomed: None,
+                        on_own: false,
+                    },
+                    size,
+                    density,
+                );
+                for region in &hud.regions {
+                    let inside = region.from.cmpge(Vec2::ZERO).all();
+                    let what = region.button;
+                    assert!(inside && region.to.cmple(size).all(), "{what:?} {size}");
+                }
+                let tiles = hud.buttons().filter(|(b, _)| match b {
+                    Button::Tile(_) => !around,
+                    Button::Thing(_) => around,
+                    _ => false,
+                });
+                let count: usize = crate::palette::GROUPS.iter().map(|g| g.pieces.len()).sum();
+                let wanted = if around { 12 } else { count };
+                assert_eq!(tiles.count(), wanted);
             }
         }
     }

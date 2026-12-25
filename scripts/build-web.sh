@@ -31,7 +31,7 @@ cargo build -p race-master-client --lib --target wasm32-unknown-unknown --releas
 rm -rf web/dist
 "$bindgen" "${flags[@]}" --target web --no-typescript --out-dir web/dist \
   target/wasm32-unknown-unknown/release/race_master_client.wasm
-cp web/index.html web/dist/
+cp web/index.html web/exchange.js web/dist/
 scripts/fetch-webgl.sh
 mkdir -p web/dist/fonts
 cp crates/race-master-client/assets/fonts/* web/dist/fonts/
