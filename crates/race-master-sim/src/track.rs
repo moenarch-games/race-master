@@ -2,8 +2,13 @@
 //!
 //! [`Track`] is only a list of placed pieces and knows nothing of who made it. [`Track::check`] says
 //! whether it can be driven from its start to its finish and gives the [`Course`] through it; the
-//! generator, a stored track and one typed in go through the same check. [`Track::to_text`] is the
-//! form in which it is stored and shared.
+//! generator, the editor, a stored track and one typed in go through the same check.
+//! [`Track::to_text`] is the form in which it is stored and shared.
+//!
+//! What may never change, because stored tracks count on it: the numbers of the pieces and of the
+//! [`PROPS`], the grid, and how each section of the text is read. A piece may get another shape: a
+//! track that no longer fits still opens, and its check says where. Times are another matter, they
+//! belong to [`crate::replay::RULES`].
 
 use crate::math::{Vector, between};
 use crate::piece::{CELL, Frame, Join, LEVEL, PIECES, Piece, Role};
@@ -16,6 +21,12 @@ pub const MOST_PIECES: usize = 220;
 pub const LOWEST: i32 = 2;
 /// A road never climbs above this level.
 pub const HIGHEST: i32 = 24;
+/// Nor goes farther than this from the middle of the grid, in half cells: 3.2 km.
+pub const FARTHEST: i32 = 200;
+/// The most things that stand around a track.
+pub const MOST_PROPS: usize = 40;
+/// No track's text is longer; a longer one is not even read.
+pub const LONGEST_TEXT: usize = 4_000;
 
 /// Where a piece joins the next: the middle of a cell's edge, on a level, seen in the way of
 /// driving. `x` and `z` count half cells to the east and south.
@@ -41,6 +52,33 @@ impl Spot {
             x: self.x + r.0 * right + a.0 * ahead,
             level: self.level + up,
             z: self.z + r.1 * right + a.1 * ahead,
+            turn: (self.turn + turn) % 4,
+        }
+    }
+
+    /// Whether a piece that enters here fills whole cells: every edge of a cell is one of a road
+    /// that goes along x or along z.
+    #[must_use]
+    pub fn on_grid(self) -> bool {
+        let across = i32::from(self.turn % 2);
+        self.x.rem_euclid(2) == across && self.z.rem_euclid(2) == across
+    }
+
+    /// Where this spot comes to when everything is moved and turned so that `from` comes to `to`.
+    #[must_use]
+    pub fn carried(self, from: Self, to: Self) -> Self {
+        let (x, z) = (self.x - from.x, self.z - from.z);
+        let turn = (to.turn + 4 - from.turn) % 4;
+        let (x, z) = match turn {
+            0 => (x, z),
+            1 => (-z, x),
+            2 => (-x, -z),
+            _ => (z, -x),
+        };
+        Self {
+            x: to.x + x,
+            level: to.level + self.level - from.level,
+            z: to.z + z,
             turn: (self.turn + turn) % 4,
         }
     }
@@ -135,10 +173,103 @@ impl Placed {
     }
 }
 
+/// Something that can stand around a track. It is only looked at: no car touches it.
+#[derive(Clone, Copy, Debug)]
+pub struct Kind {
+    /// The model of the kit.
+    pub id: &'static str,
+    /// What it is called.
+    pub name: &'static str,
+    /// Metres from its middle that it takes, and its height.
+    pub radius: f32,
+    pub height: f32,
+}
+
+/// What can stand around a track, by its number. As with the pieces, new ones go to the end.
+pub const PROPS: [Kind; 12] = [
+    prop("rock.stack-1", "Rock", 13.0, 26.0),
+    prop("rock.stack-2", "Tall rock", 13.0, 38.0),
+    prop("rock.stack-3", "Low rock", 19.0, 15.0),
+    prop("rock.stack-4", "Rock island", 31.0, 21.0),
+    prop("rock.arch", "Rock arch", 34.0, 40.0),
+    prop("bank.sand-1", "Long sandbank", 40.0, 3.0),
+    prop("bank.sand-2", "Sandbank", 34.0, 3.0),
+    prop("sea.buoy", "Buoy", 3.0, 4.0),
+    prop("sea.boat", "Boat", 9.0, 12.0),
+    prop("stand.seats", "Seats", 15.0, 10.0),
+    prop("tower.light", "Lighthouse", 10.0, 40.0),
+    prop("tower.crane", "Crane", 26.0, 38.0),
+];
+
+const fn prop(id: &'static str, name: &'static str, radius: f32, height: f32) -> Kind {
+    Kind {
+        id,
+        name,
+        radius,
+        height,
+    }
+}
+
+/// Metres between the places where a [`Prop`] can stand.
+pub const PROP_STEP: f32 = 8.0;
+
+/// A thing on the sea.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Prop {
+    /// Its number in [`PROPS`].
+    pub kind: u8,
+    /// To the east and south, in [`PROP_STEP`]s.
+    pub x: i32,
+    pub z: i32,
+    /// Right turns of an eighth.
+    pub turn: u8,
+}
+
+impl Prop {
+    #[must_use]
+    pub fn kind(&self) -> &'static Kind {
+        &PROPS[usize::from(self.kind)]
+    }
+
+    #[must_use]
+    pub fn place(&self) -> Vector {
+        Vector(self.x as f32 * PROP_STEP, 0.0, self.z as f32 * PROP_STEP)
+    }
+
+    /// Whether `part` goes through it.
+    #[must_use]
+    pub fn hits(&self, part: &Placed) -> bool {
+        let (at, kind) = (self.place(), self.kind());
+        part.cells().any(|((x, z), low, _)| {
+            let off = |middle: i32, at: f32| {
+                ((middle as f32 * CELL / 2.0 - at).abs() - CELL / 2.0).max(0.0)
+            };
+            let (x, z) = (off(x, at.0), off(z, at.2));
+            // Half of the cells beside a road are free.
+            let near = x * x + z * z < (kind.radius * 0.7) * (kind.radius * 0.7);
+            near && (low as f32 * LEVEL) < kind.height
+        })
+    }
+}
+
 /// See the module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Track {
     pub parts: Vec<Placed>,
+    /// What stands around it. It changes nothing about how it is driven.
+    pub scenery: Vec<Prop>,
+}
+
+/// Why a text is not taken as a track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    /// Something else altogether.
+    NotATrack,
+    /// A letter is wrong or missing.
+    Damaged,
+    TooLarge,
+    /// It has something in it that this version of the game does not know.
+    Newer,
 }
 
 /// What is wrong with a track. The numbers are places in [`Track::parts`].
@@ -149,7 +280,7 @@ pub enum Fault {
     Start,
     /// The road ends after this piece without a finish.
     OpenEnd(usize),
-    /// The piece that follows this one is not as steep at the join.
+    /// The piece that begins where this one ends is not as steep there.
     Step(usize),
     /// These two fill the same place.
     Overlap(usize, usize),
@@ -159,18 +290,87 @@ pub enum Fault {
     TooHigh(usize),
     /// The piece does not exist in this surface or with rails.
     NoSuchKind(usize),
+    /// It lies between the cells of the grid.
+    Askew(usize),
+    TooFar(usize),
 }
 
-/// The way through a track that [`Track::check`] found good.
+impl Fault {
+    /// The parts it is about.
+    #[must_use]
+    pub fn parts(self) -> [Option<usize>; 2] {
+        match self {
+            Self::TooManyPieces | Self::Start => [None; 2],
+            Self::Overlap(a, b) => [Some(a), Some(b)],
+            Self::OpenEnd(i)
+            | Self::Step(i)
+            | Self::Loose(i)
+            | Self::TooLow(i)
+            | Self::TooHigh(i)
+            | Self::NoSuchKind(i)
+            | Self::Askew(i)
+            | Self::TooFar(i) => [Some(i), None],
+        }
+    }
+}
+
+/// Why a road that ends beside another piece does not go on into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Miss {
+    /// The piece begins so many levels higher.
+    Level(i32),
+    /// It begins there, but goes another way.
+    Facing,
+}
+
+/// Who fills which cells: at the middle of a cell, from and to which level by whom.
+#[derive(Clone, Debug, Default)]
+pub struct Site(HashMap<(i32, i32), Vec<Fill>>);
+type Fill = (i32, i32, usize);
+
+impl Site {
+    /// Who fills some of what `part` would.
+    pub fn against<'a>(&'a self, part: &'a Placed) -> impl Iterator<Item = usize> + 'a {
+        part.cells().flat_map(|(cell, low, high)| {
+            let here = self.0.get(&cell).map_or(&[][..], |filled| filled);
+            here.iter()
+                .filter(move |&&(from, to, _)| low < to && from < high)
+                .map(|&(.., who)| who)
+        })
+    }
+
+    pub fn fill(&mut self, part: &Placed, who: usize) {
+        for (cell, low, high) in part.cells() {
+            self.0.entry(cell).or_default().push((low, high, who));
+        }
+    }
+
+    pub fn clear(&mut self, part: &Placed, who: usize) {
+        for (cell, low, high) in part.cells() {
+            if let Some(filled) = self.0.get_mut(&cell)
+                && let Some(i) = filled.iter().position(|&f| f == (low, high, who))
+            {
+                filled.swap_remove(i);
+            }
+        }
+    }
+}
+
+/// The way through a track that [`Track::check`] found good, or a stretch of one that is still being
+/// built ([`Track::stretch`]).
 #[derive(Clone, Debug)]
 pub struct Course {
     /// The parts in the order they are driven, and the metres at which each begins.
     pub parts: Vec<Placed>,
     pub begins: Vec<f32>,
     pub length: f32,
-    /// The checkpoints and at last the finish.
+    /// The checkpoints and at last the finish, if there is one.
     pub gates: Vec<Gate>,
+    checkpoints: usize,
 }
+
+/// A car that starts on a piece starts this far into it (metres).
+pub const ROLL_IN: f32 = 3.0;
 
 /// A line to be crossed.
 #[derive(Clone, Copy, Debug)]
@@ -196,12 +396,26 @@ impl Course {
             }
             length += piece.length;
         }
+        let finishes = |part: &Placed| part.piece().role == Role::Finish;
         Self {
+            checkpoints: gates.len() - usize::from(parts.last().is_some_and(finishes)),
             parts,
             begins,
             length,
             gates,
         }
+    }
+
+    /// How many checkpoints there are before the finish.
+    #[must_use]
+    pub fn checkpoints(&self) -> usize {
+        self.checkpoints
+    }
+
+    /// The finish line; a stretch of a track has none.
+    #[must_use]
+    pub fn finish(&self) -> Option<&Gate> {
+        self.gates.get(self.checkpoints)
     }
 
     /// The part and the metres along it at `along`.
@@ -225,7 +439,12 @@ impl Course {
     /// Where a car starts, metres along the course.
     #[must_use]
     pub fn spawn(&self) -> f32 {
-        self.parts[0].piece().spawn
+        let piece = self.parts[0].piece();
+        match piece.role {
+            Role::Start => piece.spawn,
+            // All four wheels on the road.
+            _ => ROLL_IN,
+        }
     }
 
     #[must_use]
@@ -256,26 +475,30 @@ impl Track {
             if part.at.level > HIGHEST {
                 faults.push(Fault::TooHigh(i));
             }
-        }
-        // Who fills what.
-        // From and to which level by which part.
-        type Fill = (i32, i32, usize);
-        let mut filled: HashMap<(i32, i32), Vec<Fill>> = HashMap::new();
-        for (i, part) in self.parts.iter().enumerate() {
-            for (cell, low, high) in part.cells() {
-                let here = filled.entry(cell).or_default();
-                for &(from, to, other) in here.iter() {
-                    let fault = Fault::Overlap(other, i);
-                    if low < to && from < high && other != i && !faults.contains(&fault) {
-                        faults.push(fault);
-                    }
-                }
-                here.push((low, high, i));
+            if !part.at.on_grid() {
+                faults.push(Fault::Askew(i));
+            }
+            if part.at.x.abs().max(part.at.z.abs()) > FARTHEST {
+                faults.push(Fault::TooFar(i));
             }
         }
-        let entries: HashMap<Spot, usize> = (self.parts.iter().enumerate())
-            .map(|(i, part)| (part.at, i))
-            .collect();
+        let mut site = Site::default();
+        for (i, part) in self.parts.iter().enumerate() {
+            for other in site.against(part) {
+                let fault = Fault::Overlap(other, i);
+                if !faults.contains(&fault) {
+                    faults.push(fault);
+                }
+            }
+            site.fill(part, i);
+        }
+        let entries = self.entries();
+        for (i, part) in self.parts.iter().enumerate() {
+            let next = entries.get(&part.exit()).map(|&next| self.parts[next]);
+            if next.is_some_and(|next| next.piece().enters != part.piece().leaves) {
+                faults.push(Fault::Step(i));
+            }
+        }
         let starts: Vec<usize> = (0..self.parts.len())
             .filter(|&i| self.parts[i].piece().role == Role::Start)
             .collect();
@@ -291,12 +514,7 @@ impl Track {
                 break;
             }
             match entries.get(&part.exit()) {
-                Some(&next) if !order.contains(&next) => {
-                    if self.parts[next].piece().enters != part.piece().leaves {
-                        faults.push(Fault::Step(last));
-                    }
-                    order.push(next);
-                }
+                Some(&next) if !order.contains(&next) => order.push(next),
                 _ => {
                     faults.push(Fault::OpenEnd(last));
                     break;
@@ -314,6 +532,90 @@ impl Track {
         Ok(Course::new(order.iter().map(|&i| self.parts[i]).collect()))
     }
 
+    /// Which part begins where.
+    fn entries(&self) -> HashMap<Spot, usize> {
+        let parts = self.parts.iter().enumerate();
+        parts.map(|(i, part)| (part.at, i)).collect()
+    }
+
+    /// The parts from `first` on, as the road leads.
+    #[must_use]
+    pub fn along(&self, first: usize) -> Vec<usize> {
+        let entries = self.entries();
+        let mut order = vec![first];
+        while let Some(&next) = entries.get(&self.parts[order[order.len() - 1]].exit())
+            && !order.contains(&next)
+        {
+            order.push(next);
+        }
+        order
+    }
+
+    /// The parts that lead to `last`, and `last`.
+    #[must_use]
+    pub fn up_to(&self, last: usize) -> Vec<usize> {
+        let exits: HashMap<Spot, usize> = (self.parts.iter().enumerate())
+            .map(|(i, part)| (part.exit(), i))
+            .collect();
+        let mut order = vec![last];
+        while let Some(&before) = exits.get(&self.parts[order[order.len() - 1]].at)
+            && !order.contains(&before)
+        {
+            order.push(before);
+        }
+        order.reverse();
+        order
+    }
+
+    #[must_use]
+    pub fn start(&self) -> Option<usize> {
+        let is_start = |part: &Placed| part.piece().role == Role::Start;
+        self.parts.iter().position(is_start)
+    }
+
+    /// Where the road ends: every part but the finish that nothing follows.
+    #[must_use]
+    pub fn ends(&self) -> Vec<usize> {
+        let entries = self.entries();
+        let open = |&i: &usize| {
+            let part = &self.parts[i];
+            part.piece().role != Role::Finish && !entries.contains_key(&part.exit())
+        };
+        (0..self.parts.len()).filter(open).collect()
+    }
+
+    /// The piece that a road ending at `spot` almost leads into.
+    #[must_use]
+    pub fn miss(&self, spot: Spot) -> Option<(usize, Miss)> {
+        self.parts.iter().enumerate().find_map(|(i, part)| {
+            let at = part.at;
+            let miss = if at.turn == spot.turn {
+                Miss::Level(at.level - spot.level)
+            } else if at.level == spot.level {
+                Miss::Facing
+            } else {
+                return None;
+            };
+            let there = (at.x, at.z) == (spot.x, spot.z) && at != spot;
+            there.then_some((i, miss))
+        })
+    }
+
+    /// The road from `first` on as far as it goes, to try it while it is being built; with the
+    /// faults it may have, but for steps, at which it ends.
+    #[must_use]
+    pub fn stretch(&self, first: usize) -> Course {
+        let mut parts: Vec<Placed> = Vec::new();
+        for i in self.along(first) {
+            let part = self.parts[i];
+            if (parts.last()).is_some_and(|last| last.piece().leaves != part.piece().enters) {
+                break;
+            }
+            parts.push(part);
+        }
+        Course::new(parts)
+    }
+
     /// The way through the parts in the order they are listed, without a look at the grid: for
     /// tests, where a road may cross itself.
     #[must_use]
@@ -322,132 +624,229 @@ impl Track {
         (last.piece().role == Role::Finish).then(|| Course::new(self.parts.clone()))
     }
 
-    /// Names the track, whoever made it.
+    /// Names the road, whoever built it and in whatever order: what times belong to. What stands
+    /// around it does not count.
     #[must_use]
     pub fn fingerprint(&self) -> u64 {
+        let mut order = self.start().map(|first| self.along(first));
+        order = order.filter(|order| order.len() == self.parts.len());
+        let parts = match order {
+            Some(order) => order.iter().map(|&i| self.parts[i]).collect(),
+            None => self.parts.clone(),
+        };
         let mut hasher = crate::hash::Hasher::default();
-        hasher.bytes(self.to_text().as_bytes());
+        hasher.bytes(road_text(&parts).as_bytes());
         hasher.finish()
     }
 
-    /// The track in a few letters and digits, to be stored and shared.
-    ///
-    /// A piece that follows the one before it needs no place, so that most take one byte: its
-    /// number, and whether a second byte with its kind (and its place, if it stands apart) comes.
+    /// The track in a few letters and digits, to be stored and shared: a section for the road, and
+    /// if something stands around it, one for that, after a dot. Each begins with its name.
     #[must_use]
     pub fn to_text(&self) -> String {
-        let mut bytes = Vec::new();
-        let mut follows = Spot {
-            level: LOWEST,
-            ..Spot::default()
-        };
-        let mut kind = 0;
-        for part in &self.parts {
-            let now = u8::from(part.surface == Surface::Dirt) | u8::from(part.rails) << 1;
-            let apart = part.at != follows;
-            let more = apart || now != kind;
-            bytes.push(part.piece | u8::from(more) << 7);
-            if more {
-                bytes.push(now | u8::from(apart) << 2 | part.at.turn << 3);
+        let mut text = road_text(&self.parts);
+        if !self.scenery.is_empty() {
+            let mut bytes = Vec::new();
+            for prop in &self.scenery {
+                bytes.extend([prop.kind, prop.turn]);
+                push(&mut bytes, prop.x);
+                push(&mut bytes, prop.z);
             }
-            if apart {
-                for value in [part.at.x, part.at.level, part.at.z] {
-                    bytes.extend((value.clamp(-30_000, 30_000) as i16).to_le_bytes());
-                }
-            }
-            kind = now;
-            follows = part.exit();
-        }
-        let sum = bytes.iter().fold(7u8, |sum, &b| sum.rotate_left(3) ^ b);
-        bytes.push(sum);
-        let mut text = String::from(PREFIX);
-        // Five bits a letter.
-        let (mut held, mut count) = (0u32, 0);
-        for byte in bytes {
-            held = held << 8 | u32::from(byte);
-            count += 8;
-            while count >= 5 {
-                count -= 5;
-                text.push(char::from(LETTERS[(held >> count) as usize & 31]));
-            }
-        }
-        if count > 0 {
-            text.push(char::from(LETTERS[(held << (5 - count)) as usize & 31]));
+            text.push('.');
+            text.push_str(SCENERY);
+            letters(&sealed(bytes), &mut text);
         }
         text
     }
 
-    /// Reads what [`Self::to_text`] wrote. It may still be a track that nobody can drive.
-    #[must_use]
-    pub fn from_text(text: &str) -> Option<Self> {
-        let letters = text.trim().to_ascii_lowercase();
-        let mut bytes = Vec::new();
-        let (mut held, mut count) = (0u32, 0);
-        for letter in letters.strip_prefix(PREFIX)?.bytes() {
-            let value = LETTERS.iter().position(|&l| l == letter)?;
-            held = held << 5 | value as u32;
-            count += 5;
-            if count >= 8 {
-                count -= 8;
-                bytes.push((held >> count) as u8);
-            }
-        }
-        let sum = bytes.pop()?;
-        if bytes.iter().fold(7u8, |sum, &b| sum.rotate_left(3) ^ b) != sum {
-            return None;
-        }
-        let mut bytes = bytes.into_iter();
-        let mut parts: Vec<Placed> = Vec::new();
-        let mut kind = 0;
-        while let Some(first) = bytes.next() {
-            let piece = first & 127;
-            if usize::from(piece) >= PIECES.len() || parts.len() >= MOST_PIECES {
-                return None;
-            }
-            let mut at = parts.last().map_or(
-                Spot {
-                    level: LOWEST,
-                    ..Spot::default()
-                },
-                Placed::exit,
-            );
-            if first & 128 != 0 {
-                let second = bytes.next()?;
-                kind = second & 3;
-                if second & 4 != 0 {
-                    let mut value = || {
-                        Some(i32::from(i16::from_le_bytes([
-                            bytes.next()?,
-                            bytes.next()?,
-                        ])))
-                    };
-                    at = Spot {
-                        x: value()?,
-                        level: value()?,
-                        z: value()?,
-                        turn: second >> 3 & 3,
-                    };
-                }
-            }
-            parts.push(Placed {
-                piece,
-                at,
-                surface: if kind & 1 != 0 {
-                    Surface::Dirt
-                } else {
-                    Surface::Tarmac
-                },
-                rails: kind & 2 != 0,
+    /// Reads what [`Self::to_text`] wrote, in this version or an older one. It may still be a track
+    /// that nobody can drive.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be read.
+    pub fn from_text(text: &str) -> Result<Self, Unread> {
+        let text = text.trim().to_ascii_lowercase();
+        if !text.starts_with(ROAD) {
+            // A later form of the road, perhaps.
+            let later = text.strip_prefix('t').is_some_and(|rest| {
+                rest.starts_with(|c: char| c.is_ascii_digit()) && rest.len() > 4
+            });
+            return Err(if later {
+                Unread::Newer
+            } else {
+                Unread::NotATrack
             });
         }
-        Some(Self { parts })
+        if text.len() > LONGEST_TEXT {
+            return Err(Unread::TooLarge);
+        }
+        let mut track = Self::default();
+        for section in text.split('.') {
+            if let Some(road) = section.strip_prefix(ROAD) {
+                track.parts = read_road(bytes_of(road)?)?;
+            } else if let Some(scenery) = section.strip_prefix(SCENERY) {
+                track.scenery = read_scenery(&bytes_of(scenery)?)?;
+            } else {
+                return Err(Unread::Newer);
+            }
+        }
+        Ok(track)
     }
 }
 
-/// Names the form, not the game.
-const PREFIX: &str = "t1";
+/// The names of the sections. A section that has to be read otherwise gets another name.
+const ROAD: &str = "t1";
+const SCENERY: &str = "s1";
 /// Without i, l, o and u, which are misread.
 const LETTERS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+/// Where the road's text begins if it does not say so.
+const ORIGIN: Spot = Spot {
+    x: 0,
+    level: 2,
+    z: 0,
+    turn: 0,
+};
+
+fn push(bytes: &mut Vec<u8>, value: i32) {
+    bytes.extend((value.clamp(-30_000, 30_000) as i16).to_le_bytes());
+}
+
+fn sum(bytes: &[u8]) -> u8 {
+    bytes.iter().fold(7u8, |sum, &b| sum.rotate_left(3) ^ b)
+}
+
+fn sealed(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.push(sum(&bytes));
+    bytes
+}
+
+/// Five bits a letter.
+fn letters(bytes: &[u8], text: &mut String) {
+    let (mut held, mut count) = (0u32, 0);
+    for &byte in bytes {
+        held = held << 8 | u32::from(byte);
+        count += 8;
+        while count >= 5 {
+            count -= 5;
+            text.push(char::from(LETTERS[(held >> count) as usize & 31]));
+        }
+    }
+    if count > 0 {
+        text.push(char::from(LETTERS[(held << (5 - count)) as usize & 31]));
+    }
+}
+
+fn bytes_of(text: &str) -> Result<Vec<u8>, Unread> {
+    let mut bytes = Vec::new();
+    let (mut held, mut count) = (0u32, 0);
+    for letter in text.bytes() {
+        let value = LETTERS.iter().position(|&l| l == letter);
+        held = held << 5 | value.ok_or(Unread::Damaged)? as u32;
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((held >> count) as u8);
+        }
+    }
+    let last = bytes.pop().ok_or(Unread::Damaged)?;
+    if sum(&bytes) == last {
+        Ok(bytes)
+    } else {
+        Err(Unread::Damaged)
+    }
+}
+
+/// A piece that follows the one before it needs no place, so that most take one byte: its number,
+/// and whether a second byte with its kind (and its place, if it stands apart) comes.
+fn road_text(parts: &[Placed]) -> String {
+    let mut bytes = Vec::new();
+    let mut follows = ORIGIN;
+    let mut kind = 0;
+    for part in parts {
+        let now = u8::from(part.surface == Surface::Dirt) | u8::from(part.rails) << 1;
+        let apart = part.at != follows;
+        let more = apart || now != kind;
+        bytes.push(part.piece | u8::from(more) << 7);
+        if more {
+            bytes.push(now | u8::from(apart) << 2 | part.at.turn << 3);
+        }
+        if apart {
+            for value in [part.at.x, part.at.level, part.at.z] {
+                push(&mut bytes, value);
+            }
+        }
+        kind = now;
+        follows = part.exit();
+    }
+    let mut text = String::from(ROAD);
+    letters(&sealed(bytes), &mut text);
+    text
+}
+
+fn read_road(bytes: Vec<u8>) -> Result<Vec<Placed>, Unread> {
+    let mut bytes = bytes.into_iter();
+    let mut parts: Vec<Placed> = Vec::new();
+    let mut kind = 0;
+    while let Some(first) = bytes.next() {
+        let piece = first & 127;
+        if usize::from(piece) >= PIECES.len() {
+            return Err(Unread::Newer);
+        }
+        if parts.len() >= MOST_PIECES {
+            return Err(Unread::TooLarge);
+        }
+        let mut at = parts.last().map_or(ORIGIN, Placed::exit);
+        if first & 128 != 0 {
+            let second = bytes.next().ok_or(Unread::Damaged)?;
+            kind = second & 3;
+            if second & 4 != 0 {
+                let mut value = || {
+                    let mut byte = || bytes.next().ok_or(Unread::Damaged);
+                    Ok(i32::from(i16::from_le_bytes([byte()?, byte()?])))
+                };
+                at = Spot {
+                    x: value()?,
+                    level: value()?,
+                    z: value()?,
+                    turn: second >> 3 & 3,
+                };
+            }
+        }
+        parts.push(Placed {
+            piece,
+            at,
+            surface: if kind & 1 != 0 {
+                Surface::Dirt
+            } else {
+                Surface::Tarmac
+            },
+            rails: kind & 2 != 0,
+        });
+    }
+    Ok(parts)
+}
+
+fn read_scenery(bytes: &[u8]) -> Result<Vec<Prop>, Unread> {
+    let (rows, rest) = bytes.as_chunks::<6>();
+    if !rest.is_empty() {
+        return Err(Unread::Damaged);
+    }
+    if rows.len() > MOST_PROPS {
+        return Err(Unread::TooLarge);
+    }
+    let prop = |&[kind, turn, x0, x1, z0, z1]: &[u8; 6]| {
+        if usize::from(kind) >= PROPS.len() || turn > 7 {
+            return Err(Unread::Newer);
+        }
+        Ok(Prop {
+            kind,
+            x: i32::from(i16::from_le_bytes([x0, x1])),
+            z: i32::from(i16::from_le_bytes([z0, z1])),
+            turn,
+        })
+    };
+    rows.iter().map(prop).collect()
+}
 
 /// Builds a track by hand, piece after piece: for tests and the proving ground.
 #[derive(Clone, Debug)]
@@ -545,16 +944,90 @@ mod tests {
         let track = sample();
         let text = track.to_text();
         assert!(text.len() < 60, "{text}");
-        assert_eq!(Track::from_text(&text), Some(track.clone()));
+        assert_eq!(Track::from_text(&text), Ok(track.clone()));
         // A piece that stands apart keeps its place.
-        let mut apart = track;
+        let mut apart = track.clone();
         apart.parts[5].at.x += 40;
-        assert_eq!(Track::from_text(&apart.to_text()), Some(apart));
+        assert_eq!(Track::from_text(&apart.to_text()), Ok(apart));
+        // What stands around it is kept, and does not make it another road.
+        let mut furnished = track.clone();
+        furnished.scenery = vec![
+            Prop {
+                kind: 4,
+                x: -30,
+                z: 12,
+                turn: 5
+            };
+            3
+        ];
+        assert_eq!(
+            Track::from_text(&furnished.to_text()),
+            Ok(furnished.clone())
+        );
+        assert_eq!(furnished.fingerprint(), track.fingerprint());
         let mut damaged = text.into_bytes();
         damaged[9] = if damaged[9] == b'0' { b'1' } else { b'0' };
         let damaged = String::from_utf8(damaged).expect("letters");
-        assert_eq!(Track::from_text(&damaged), None);
-        assert_eq!(Track::from_text("t1"), None);
+        assert_eq!(Track::from_text(&damaged), Err(Unread::Damaged));
+        assert_eq!(Track::from_text("t1"), Err(Unread::Damaged));
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_read_says_why() {
+        let sealed_text = |bytes: Vec<u8>| {
+            let mut text = String::from(ROAD);
+            letters(&sealed(bytes), &mut text);
+            Track::from_text(&text)
+        };
+        assert_eq!(sealed_text(vec![PIECES.len() as u8]), Err(Unread::Newer));
+        assert_eq!(sealed_text(vec![3; MOST_PIECES + 1]), Err(Unread::TooLarge));
+        let long = format!("t1{}", "0".repeat(LONGEST_TEXT));
+        assert_eq!(Track::from_text(&long), Err(Unread::TooLarge));
+        assert_eq!(Track::from_text("hello"), Err(Unread::NotATrack));
+        assert_eq!(Track::from_text("t2abcdefgh"), Err(Unread::Newer));
+        let more = format!("{}.w1abc", sample().to_text());
+        assert_eq!(Track::from_text(&more), Err(Unread::Newer));
+    }
+
+    #[test]
+    fn a_road_has_one_name_in_any_order() {
+        let track = sample();
+        let mut shuffled = track.clone();
+        shuffled.parts.reverse();
+        assert_eq!(shuffled.fingerprint(), track.fingerprint());
+        shuffled.parts[2].rails ^= true;
+        assert_ne!(shuffled.fingerprint(), track.fingerprint());
+    }
+
+    #[test]
+    fn a_piece_between_the_cells_or_far_out_is_a_fault() {
+        let mut track = sample();
+        track.parts[3].at.x += 1;
+        assert!(track.check().unwrap_err().contains(&Fault::Askew(3)));
+        let mut track = sample();
+        for part in &mut track.parts {
+            part.at.x += 1000;
+        }
+        assert!(track.check().unwrap_err().contains(&Fault::TooFar(0)));
+    }
+
+    #[test]
+    fn an_unfinished_road_can_be_followed() {
+        let mut track = sample();
+        track.parts.pop();
+        let gate = track.parts.remove(7);
+        let ends = track.ends();
+        assert_eq!(ends, [6, track.parts.len() - 1]);
+        let course = track.stretch(0);
+        assert_eq!((course.parts.len(), course.checkpoints()), (7, 0));
+        assert!(course.finish().is_none());
+        // A piece that begins at the end but a level too high is what the road just misses.
+        track.parts.push(Placed {
+            at: gate.at.step(0, 2, 0, 0),
+            ..gate
+        });
+        let miss = track.miss(track.parts[6].exit());
+        assert_eq!(miss, Some((track.parts.len() - 1, Miss::Level(2))));
     }
 
     #[test]

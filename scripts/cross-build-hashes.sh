@@ -32,7 +32,9 @@ compare() {
   echo "$*: native and wasm32 agree on $(wc -l <"$out/$name.native.txt") states"
 }
 
-# Whole runs on tracks of three levels, and more tracks with the drivers' times.
+# Whole runs on tracks of three levels, more tracks with the drivers' times, and one that is built
+# piece by piece.
+compare built
 compare run 1 0 &
 one=$!
 compare run 2 2 &

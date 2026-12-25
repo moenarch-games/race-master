@@ -7,7 +7,7 @@ use race_master_sim::generate::{Generator, LEVELS, Progress, TrackId};
 use race_master_sim::replay::{Attempt, Recording};
 use race_master_sim::run::Run;
 use race_master_sim::series::SERIES;
-use race_master_sim::track::{Course, Track};
+use race_master_sim::track::{Course, Track, Unread};
 use std::sync::Arc;
 use web_time::{Duration, Instant};
 
@@ -72,6 +72,16 @@ pub struct Ready {
     pub runs: Vec<Recording>,
 }
 
+/// Why a text is not taken, for the player.
+pub fn unread(why: Unread) -> &'static str {
+    match why {
+        Unread::NotATrack => "That is not a track",
+        Unread::Damaged => "A letter of that track is wrong or missing",
+        Unread::TooLarge => "That track is larger than one may be",
+        Unread::Newer => "That track is from a newer version of the game",
+    }
+}
+
 enum Work {
     /// Seeds are tried one after the other until one gives a track.
     Making(Box<Generator>),
@@ -109,9 +119,7 @@ impl Preparing {
                 let entry = SERIES.get(*index).ok_or("The series has no such track")?;
                 entry.track()
             }
-            Wanted::Text(text) => {
-                Track::from_text(text).ok_or("That is not a track, or a letter is missing")?
-            }
+            Wanted::Text(text) => Track::from_text(text).map_err(unread)?,
         };
         let course = track
             .check()
