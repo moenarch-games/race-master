@@ -25,9 +25,19 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 
 ## Checks
 
-- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --locked`
+Before a push, run here:
+
+- `cargo fmt --all -- --check`
+- `cargo clippy` and `cargo test --locked` for what changed: `-p race-master-sim` or `-p race-master-client`, and a test's name where one covers it
+
+CI (`Validate`) runs these on every pull request. Run one here only to reproduce a failure, with `heavy` in front:
+
+- `rust`: `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, and `scripts/cross-build-hashes.sh`, the same runs on native and wasm32
+- `wasm`: `cargo check --workspace --lib --target wasm32-unknown-unknown --locked`
+- `browser`: `scripts/build-web.sh`, then `node scripts/check-web.mjs OUT` (needs Playwright): it starts a track, drives, restarts and lets the machine driver finish in headless Chromium on the WebGL 2 path. Its pictures are the run's artifact `web-check`: `gh run download RUN -n web-check`. Look at them after a change to the page
+
+Tools for looking at a result, started with `heavy` here:
+
 - `cargo run --release -p race-master-sim --example handling` after a change to the car: the table of `docs/handling.md`. `-- joins` drives every pair of pieces that can adjoin and lists what goes wrong.
 - `cargo run --release -p race-master-sim --example tracks -- sweep 100` after a change to pieces, car, driver or generator: how many seeds come out, why tracks were cut, times and pieces. `-- show SEED LEVEL` prints one track, `-- drive SEED LEVEL SKILL` one run second by second.
-- `scripts/cross-build-hashes.sh` after a change to the simulation
 - `cargo run --release -p race-master-client -- --track 3 --drive gold --frames 900 --screenshot out.png` after a visual change, and look at the picture. A frame is a tick; `--every N` writes more of them, `--view over` shows the whole track. Without a GPU set `WGPU_FORCE_FALLBACK_ADAPTER=1` (lavapipe).
-- `scripts/build-web.sh`, then `node scripts/check-web.mjs OUT` after a change to the page: it starts a track, drives, restarts and lets the machine driver finish in headless Chromium on the WebGL 2 path
