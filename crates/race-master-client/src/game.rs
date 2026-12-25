@@ -8,11 +8,12 @@ use crate::controls::{self, Controls};
 use crate::effects::Effects;
 use crate::gpu::Gpu;
 use crate::hud::{self, Button, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab};
+use crate::kit::SKINS;
 use crate::models::{self, vec3};
 use crate::prepare::{Preparing, Ready, Wanted};
 use crate::records::Records;
 use crate::settings::{Setting, Settings};
-use crate::stage::{PAINTS, SUN, Shown, Stage};
+use crate::stage::{Coat, SUN, Shown, Stage};
 use crate::store::{self, Kept};
 use race_master_sim::car::Controls as Pedals;
 use race_master_sim::driver::{Driver, SKILLS};
@@ -204,8 +205,19 @@ fn medal(runs: &[Recording], ticks: u32) -> usize {
 }
 
 impl Game {
-    /// `kept` says whether the player's records and settings are read and written.
-    pub fn new(gpu: &mut Gpu, options: Options, sounds: Option<Sounds>, kept: bool) -> Self {
+    /// `kept` says whether the player's records and settings are read and written; `kit` is the
+    /// archive of the models.
+    ///
+    /// # Errors
+    ///
+    /// If `kit` is something else.
+    pub fn new(
+        gpu: &mut Gpu,
+        options: Options,
+        sounds: Option<Sounds>,
+        kept: bool,
+        kit: &[u8],
+    ) -> Result<Self, String> {
         gpu.set_grading(grading());
         let profile = kept.then(|| store::read(Kept::Keys)).flatten();
         let profile = profile.and_then(|text| serde_json::from_str(&text).ok());
@@ -217,7 +229,7 @@ impl Game {
             records: Records::open(kept),
             sounds,
             hud: Hud::default(),
-            stage: Stage::new(&mut gpu.world),
+            stage: Stage::new(&mut gpu.world, kit)?,
             effects: Effects::new(&mut gpu.world),
             camera,
             preparing: None,
@@ -259,7 +271,7 @@ impl Game {
             .collect();
         let first = game.options.wanted.clone();
         game.want(first.unwrap_or(Wanted::Series(0)));
-        game
+        Ok(game)
     }
 
     pub fn controls(&mut self) -> &mut Controls {
@@ -424,8 +436,8 @@ impl Game {
             }
             Button::Option(setting, steps) => self.settings.step(setting, steps),
             Button::Paint => {
-                let last = self.settings.percent(Setting::Paint) + 1 == PAINTS.len() as i64;
-                let steps = if last { -(PAINTS.len() as i64) } else { 1 };
+                let last = self.settings.percent(Setting::Paint) + 1 == SKINS.len() as i64;
+                let steps = if last { -(SKINS.len() as i64) } else { 1 };
                 self.settings.step(Setting::Paint, steps);
             }
             Button::Bind(action) => self.binding = Some(action),
@@ -780,29 +792,29 @@ impl Game {
         let view = self.view(share);
         let (tilt, ahead) = view.tilt();
         let paint = usize::try_from(self.settings.percent(Setting::Paint)).unwrap_or(0);
-        let paint = PAINTS[paint.min(PAINTS.len() - 1)];
+        let paint = paint.min(SKINS.len() - 1);
         let mut cars = Vec::new();
         if let Some(player) = &self.player {
             let own = player.at(share);
             // From the bonnet the own car would only be in the way.
             if self.camera.mount != Mount::Bonnet || self.options.overview {
-                cars.push((own, paint.1, false));
+                cars.push((own, Coat::Skin(paint)));
             }
             for ghost in &self.ghosts {
                 let shown = ghost.driven.at(share);
                 // One right in the way would hide the road.
                 if shown.at.distance(view.eye) > 4.0 {
-                    cars.push((shown, ghost.paint, true));
+                    cars.push((shown, Coat::Ghost(ghost.paint)));
                 }
             }
-            self.stage.passed(&mut gpu.world, player.run.splits.len());
+            self.stage.passed(player.run.splits.len());
         }
         self.stage
-            .show(&mut gpu.world, &cars, view.eye, tilt, self.time);
+            .show(&mut gpu.world, &cars, (view.eye, view.fov), tilt, self.time);
         let moving = self.menu.is_none() && self.preparing.is_none();
         let seconds = if moving { self.frame } else { 0.0 };
         self.effects.show(&mut gpu.world, seconds, tilt);
-        self.lay_out(size, paint.0);
+        self.lay_out(size, SKINS[paint]);
         self.sound(&view, moving);
         let mut scene = scene(&view, ahead, tilt);
         scene.time = self.time;
@@ -991,7 +1003,7 @@ fn scene(view: &View, ahead: Vec3, tilt: Mat4) -> Scene {
         sun: Some(Sun {
             direction: tilt.transform_vector3(SUN).normalize(),
             color: Vec3::new(1.0, 0.92, 0.80),
-            illuminance: 46_000.0,
+            illuminance: 44_000.0,
             shadows: Some(SunShadows {
                 first_cascade_far_bound: 26.0,
                 max_distance: 320.0,
@@ -1006,7 +1018,7 @@ fn scene(view: &View, ahead: Vec3, tilt: Mat4) -> Scene {
         shadow_maps: ShadowMapSizes::default(),
         ambient: Ambient {
             color: Vec3::new(0.74, 0.88, 1.0),
-            brightness: 6_500.0,
+            brightness: 10_000.0,
         },
         environment: None,
         fog: Some(Fog {

@@ -1,6 +1,7 @@
 //! The page around the canvas (`web/index.html`).
 
-use wasm_bindgen::prelude::wasm_bindgen;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
+use wasm_bindgen_futures::JsFuture;
 
 #[wasm_bindgen(start)]
 pub fn start() {
@@ -42,8 +43,21 @@ pub fn remember(parameters: &[(&str, String)]) {
         now.set(name, value);
     }
     let address = format!("?{}", String::from(now.to_string()));
-    let null = wasm_bindgen::JsValue::NULL;
+    let null = JsValue::NULL;
     let _ = history.replace_state_with_url(&null, "", Some(&address));
+}
+
+/// The archive of the models, which the page began to fetch before the program was there.
+///
+/// # Errors
+///
+/// If it did not arrive.
+pub async fn kit() -> Result<Vec<u8>, String> {
+    let failed = |error: JsValue| format!("the models did not arrive: {error:?}");
+    let window = web_sys::window().ok_or("no window")?;
+    let kit = js_sys::Reflect::get(&window, &"kit".into()).map_err(failed)?;
+    let kit = JsFuture::from(js_sys::Promise::resolve(&kit));
+    Ok(js_sys::Uint8Array::new(&kit.await.map_err(failed)?).to_vec())
 }
 
 /// The first frame is on its way: the page takes its loading note away.

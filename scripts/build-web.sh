@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the page into web/dist: the client for wasm32, bound by the wasm-bindgen CLI that matches
 # Cargo.lock (installed into a cache if the global one is another version), the WebGL 2 fallback
-# (scripts/fetch-webgl.sh) and the HUD's font.
+# (scripts/fetch-webgl.sh), the HUD's font and the models (scripts/fetch-kit.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,6 +26,7 @@ if [[ "$have" != "$wanted" ]]; then
   fi
 fi
 
+scripts/fetch-kit.sh
 cargo build -p race-master-client --lib --target wasm32-unknown-unknown --release --locked
 rm -rf web/dist
 "$bindgen" "${flags[@]}" --target web --no-typescript --out-dir web/dist \
@@ -34,4 +35,6 @@ cp web/index.html web/dist/
 scripts/fetch-webgl.sh
 mkdir -p web/dist/fonts
 cp crates/race-master-client/assets/fonts/* web/dist/fonts/
+# A page is sent such a file as it is: packed, it is less than half as large.
+gzip -9 --no-name --stdout target/stunt-track.kit.tar > web/dist/stunt-track.kit.tar.gz
 echo "web/dist is ready: python3 -m http.server -d web/dist"

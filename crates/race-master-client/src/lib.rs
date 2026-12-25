@@ -13,6 +13,7 @@ mod game;
 mod gamepad;
 mod gpu;
 mod hud;
+mod kit;
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;

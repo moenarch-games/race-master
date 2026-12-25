@@ -63,7 +63,8 @@ impl Args {
 pub fn run(args: &Args) -> Result<(), String> {
     let (width, height) = args.size.unwrap_or((1280, 720));
     let mut gpu = Gpu::offscreen(width, height)?;
-    let mut game = Game::new(&mut gpu, args.options.clone(), None, false);
+    let kit = crate::kit::read()?;
+    let mut game = Game::new(&mut gpu, args.options.clone(), None, false, &kit)?;
     let start = std::time::Instant::now();
     while !game.is_ready() {
         game.prepare(&mut gpu, Duration::from_secs(1));

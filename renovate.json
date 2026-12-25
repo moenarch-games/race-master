@@ -1,19 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Only the pin of the models moves by itself; engine revisions are raised by hand.",
   "extends": [
-    "github>moritzbrantner/coding-agent-conventions"
+    "github>moritzbrantner/asset-tooling//renovate/asset-releases"
   ],
-  "platformAutomerge": true,
-  "packageRules": [
-    {
-      "description": "Each foundation repository's git pin moves in its own PR, so one failing bump cannot hold the others back.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "digest"
-      ],
-      "groupName": "{{depName}} revision"
-    }
-  ]
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "platformAutomerge": true
 }

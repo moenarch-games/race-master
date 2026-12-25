@@ -50,7 +50,7 @@ impl Setting {
             Self::Stick => (60, 200, 100, 20),
             Self::Rush => (0, 150, 100, 25),
             Self::HudSize => (80, 130, 100, 10),
-            Self::Paint => (0, crate::stage::PAINTS.len() as i64 - 1, 0, 1),
+            Self::Paint => (0, crate::kit::SKINS.len() as i64 - 1, 0, 1),
         }
     }
 

@@ -13,9 +13,10 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 race-master-sim.workspace = true
 render-engine.workspace = true
+render-engine-kits.workspace = true
 input-bindings-core.workspace = true
 settings-core.workspace = true
-# The generated grain of road, rock and sea.
+# The sea's waves.
 noise-kernels.workspace = true
 # The HUD's font: glyphs rasterized into an atlas, metrics for layout.
 fontdue = "0.9.5"
