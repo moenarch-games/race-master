@@ -181,6 +181,7 @@ impl Run {
             .place(&mut self.world, at, turned, back.speed, back.frame.along)
             .expect("a finite place");
         self.airborne = 0.0;
+        self.pad = Pad::None;
     }
 
     fn step(&mut self, controls: Controls) -> f32 {
