@@ -145,6 +145,7 @@ pub struct Shown<'a> {
 
 #[derive(Default)]
 pub struct Hud {
+    split: bool,
     items: Vec<Item>,
     regions: Vec<Region>,
     scale: f32,
@@ -189,6 +190,17 @@ fn difference(ticks: i64) -> String {
 }
 
 impl Hud {
+    pub fn for_display() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let split = crate::web::query("seat").is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let split = false;
+        Self {
+            split,
+            ..Self::default()
+        }
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -309,7 +321,9 @@ impl Hud {
 
     fn driving(&mut self, shown: &Shown, size: Vec2) {
         self.track(shown);
-        self.buttons_beside(shown, size);
+        if !self.split {
+            self.buttons_beside(shown, size);
+        }
         if let Some(share) = shown.preparing {
             self.preparing(share, size);
         } else {
@@ -318,7 +332,7 @@ impl Hud {
             self.speed(shown, size);
             match shown.result {
                 Some(result) if shown.menu.is_none() => self.result(shown, result, size),
-                None if !shown.started => self.hints(shown, size),
+                None if !shown.started && !self.split => self.hints(shown, size),
                 _ => {}
             }
         }
@@ -574,6 +588,9 @@ impl Hud {
                 self.text(&difference(against), place, 16.0, color, Side::Right);
             }
             y += row;
+        }
+        if self.split {
+            return;
         }
         let button = Vec2::new(150.0 * s, 34.0 * s);
         let gap = 14.0 * s;

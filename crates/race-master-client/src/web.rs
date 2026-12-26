@@ -102,3 +102,11 @@ pub fn publish(state: &str) {
         let _ = js_sys::Reflect::set(&window, &"game".into(), &state.into());
     }
 }
+
+/// Both views load and draw while the split-screen host holds the clock at the start.
+pub fn waiting() -> bool {
+    web_sys::window()
+        .and_then(|window| js_sys::Reflect::get(&window, &"splitWaiting".into()).ok())
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
