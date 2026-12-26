@@ -6,9 +6,11 @@ pub const NAME: &str = "Race Master";
 
 mod app;
 mod audio;
+mod build;
 mod camera;
 mod controls;
 mod effects;
+mod exchange;
 mod game;
 mod gamepad;
 mod gpu;
@@ -17,10 +19,14 @@ mod kit;
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
+mod palette;
+mod pictures;
 mod prepare;
 mod records;
 mod settings;
 mod shape;
+mod share;
+mod shelf;
 mod stage;
 mod store;
 mod texture;

@@ -12,8 +12,25 @@ pub fn start() {
     super::run();
 }
 
-/// A parameter of the page's address.
+/// What stands behind the `#` of the address, if it is a track somebody sent.
+pub fn sent() -> Option<String> {
+    let hash = web_sys::window()?.location().hash().ok()?;
+    hash.contains("code=").then_some(hash)
+}
+
+/// The address without what is behind it.
+pub fn page() -> Option<String> {
+    let location = web_sys::window()?.location();
+    Some(location.origin().ok()? + &location.pathname().ok()?)
+}
+
+/// A parameter of the page's address. `sent` is a track that came with it: behind the `#`, or as
+/// links of older versions have it.
 pub fn query(name: &str) -> Option<String> {
+    if name == "sent" {
+        let older = || query("code").map(|code| format!("code={code}"));
+        return sent().or_else(older);
+    }
     let search = web_sys::window()?.location().search().ok()?;
     web_sys::UrlSearchParams::new_with_str(&search)
         .ok()?
@@ -24,8 +41,9 @@ fn body() -> Option<web_sys::HtmlElement> {
     web_sys::window()?.document()?.body()
 }
 
-/// Puts what is driven into the page's address, so the link leads to it.
-pub fn remember(parameters: &[(&str, String)]) {
+/// Puts what is driven into the page's address, so the link leads to it; `sent` goes
+/// behind the `#`.
+pub fn remember(parameters: &[(&str, String)], sent: Option<&str>) {
     let Some(window) = web_sys::window() else {
         return;
     };
@@ -36,13 +54,13 @@ pub fn remember(parameters: &[(&str, String)]) {
     ) else {
         return;
     };
-    for name in ["track", "seed", "level", "code"] {
+    for name in ["track", "seed", "level", "code", "own", "build"] {
         now.delete(name);
     }
     for (name, value) in parameters {
         now.set(name, value);
     }
-    let address = format!("?{}", String::from(now.to_string()));
+    let address = format!("?{}{}", String::from(now.to_string()), sent.unwrap_or(""));
     let null = JsValue::NULL;
     let _ = history.replace_state_with_url(&null, "", Some(&address));
 }

@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::pictures::{self, Sheet};
 use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::wgpu;
@@ -49,6 +50,13 @@ pub enum Item {
         character: char,
         size: f32,
         color: Vec4,
+    },
+    /// One of the kit's [`crate::pictures`], as solid as `alpha`.
+    Picture {
+        position: Vec2,
+        size: Vec2,
+        index: u32,
+        alpha: f32,
     },
 }
 
@@ -113,6 +121,8 @@ pub struct Atlas {
     glyphs: HashMap<(char, u32), Placed>,
     /// The shelf being filled: its next free column, its top and its height.
     shelf: (u32, u32, u32),
+    /// The pictures' texture and its size.
+    pictures: Option<(TextureId, Vec2)>,
 }
 
 impl Atlas {
@@ -138,7 +148,27 @@ impl Atlas {
             texture,
             glyphs: HashMap::new(),
             shelf: (0, 0, 0),
+            pictures: None,
         }
+    }
+
+    /// Takes the pictures that [`Item::Picture`] shows.
+    pub fn show(&mut self, world: &mut World, sheet: &Sheet) {
+        let (width, height) = sheet.size;
+        let texture = world.add_texture(&TextureData {
+            width,
+            height,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            levels: vec![sheet.pixels.clone()],
+            sampler: Sampler {
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                ..Sampler::default()
+            },
+        });
+        #[allow(clippy::cast_precision_loss)]
+        let size = Vec2::new(width as f32, height as f32);
+        self.pictures = Some((texture, size));
     }
 
     /// `character` at `size` pixels, rasterized and written into the atlas on first use.
@@ -190,6 +220,30 @@ impl Atlas {
         let mut quads = Vec::with_capacity(items.len());
         for item in items {
             match *item {
+                Item::Picture {
+                    position,
+                    size,
+                    index,
+                    alpha,
+                } => {
+                    let Some((texture, whole)) = self.pictures else {
+                        continue;
+                    };
+                    let (x, y) = pictures::place(index);
+                    let from = Vec2::new(x as f32, y as f32);
+                    let to = from + Vec2::new(pictures::WIDTH as f32, pictures::HEIGHT as f32);
+                    quads.push(OverlayQuad {
+                        position,
+                        size,
+                        color: Vec4::new(1.0, 1.0, 1.0, alpha),
+                        corner_radius: 0.0,
+                        image: Some(OverlayImage {
+                            texture,
+                            uv_min: from / whole,
+                            uv_max: to / whole,
+                        }),
+                    });
+                }
                 Item::Rect {
                     position,
                     size,

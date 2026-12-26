@@ -1,9 +1,12 @@
 //! Gets a track ready to be driven, a slice of work at a time so that the picture goes on: a track
-//! of the series, one from a seed, or one somebody sent as text. The machine driver drives each to
-//! the finish at all its skills first; those runs are the medal times and the ghosts.
+//! of the series, one from a seed, or one somebody sent. The machine driver drives the first two to the
+//! finish at all its skills first; those runs are the medal times and the ghosts. A track that was sent
+//! can be driven at once, and the drivers try it meanwhile.
 
+use crate::share::{self, Parcel};
 use race_master_sim::driver::SKILLS;
 use race_master_sim::generate::{Generator, LEVELS, Progress, TrackId};
+use race_master_sim::medals::Trial;
 use race_master_sim::replay::{Attempt, Recording};
 use race_master_sim::run::Run;
 use race_master_sim::series::SERIES;
@@ -17,7 +20,10 @@ pub enum Wanted {
     /// One of the series, from 0.
     Series(usize),
     Seed(TrackId),
-    Text(String),
+    /// One of the player's own, by its number on the shelf.
+    Own(u64),
+    /// What somebody was sent, as [`share::read`] takes it.
+    Sent(String),
 }
 
 /// What the levels are called.
@@ -28,11 +34,12 @@ impl Wanted {
         match self {
             Self::Series(index) => SERIES[*index].name.clone(),
             Self::Seed(id) => format!("{} {}", LEVEL_NAMES[usize::from(id.level)], id.seed),
-            Self::Text(_) => "A track you were sent".to_owned(),
+            Self::Own(_) => "Your track".to_owned(),
+            Self::Sent(_) => "A track you were sent".to_owned(),
         }
     }
 
-    pub fn note(&self) -> String {
+    fn note(&self) -> String {
         match self {
             Self::Series(index) => {
                 format!(
@@ -43,7 +50,8 @@ impl Wanted {
                 )
             }
             Self::Seed(id) => format!("Seed {}, level {}", id.seed, id.level + 1),
-            Self::Text(_) => String::new(),
+            Self::Own(_) => "Your own track".to_owned(),
+            Self::Sent(_) => "Somebody sent you this".to_owned(),
         }
     }
 
@@ -56,7 +64,8 @@ impl Wanted {
                 ("seed", id.seed.to_string()),
                 ("level", (id.level + 1).to_string()),
             ],
-            Self::Text(text) => vec![("code", text.clone())],
+            Self::Own(id) => vec![("own", id.to_string())],
+            Self::Sent(_) => Vec::new(),
         }
     }
 }
@@ -64,12 +73,30 @@ impl Wanted {
 /// A track that is ready.
 pub struct Ready {
     pub wanted: Wanted,
+    pub name: String,
+    pub note: String,
     pub track: Track,
     pub course: Arc<Course>,
     /// A car on the start line; every try begins as a clone of it.
     pub fresh: Run,
-    /// One for each of [`SKILLS`].
-    pub runs: Vec<Recording>,
+    /// How the drivers fared. They are through with a track of the series or from a seed before it is
+    /// here, and try one that was sent while it is driven. The player's own have theirs in the
+    /// builder.
+    pub trial: Option<Trial>,
+}
+
+impl Ready {
+    pub fn new(wanted: Wanted, track: Track, fresh: Run, trial: Option<Trial>) -> Self {
+        Self {
+            name: wanted.name(),
+            note: wanted.note(),
+            wanted,
+            track,
+            course: Arc::clone(&fresh.course),
+            fresh,
+            trial,
+        }
+    }
 }
 
 /// Why a text is not taken, for the player.
@@ -86,6 +113,8 @@ enum Work {
     /// Seeds are tried one after the other until one gives a track.
     Making(Box<Generator>),
     Driving(Box<Driving>),
+    /// It can be driven at once.
+    There(Option<Box<Ready>>),
 }
 
 struct Driving {
@@ -102,11 +131,24 @@ pub struct Preparing {
     pub share: f32,
 }
 
+/// Why there is nothing to prepare.
+pub enum Nothing {
+    Said(String),
+    /// A track that cannot be driven as it is; its builder may go on with it.
+    Unfinished(Box<Parcel>),
+}
+
+impl From<&str> for Nothing {
+    fn from(why: &str) -> Self {
+        Self::Said(why.to_owned())
+    }
+}
+
 impl Preparing {
     /// # Errors
     ///
     /// If there is no such track.
-    pub fn new(wanted: Wanted) -> Result<Self, String> {
+    pub fn new(wanted: Wanted) -> Result<Self, Nothing> {
         let track = match &wanted {
             Wanted::Seed(id) => {
                 return Ok(Self {
@@ -119,11 +161,15 @@ impl Preparing {
                 let entry = SERIES.get(*index).ok_or("The series has no such track")?;
                 entry.track()
             }
-            Wanted::Text(text) => Track::from_text(text).map_err(unread)?,
+            Wanted::Own(_) => return Err("There is no such track of yours".into()),
+            Wanted::Sent(text) => {
+                let parcel = share::read(text).map_err(|why| Nothing::from(unread(why)))?;
+                return Self::sent(wanted, parcel);
+            }
         };
-        let course = track
-            .check()
-            .map_err(|faults| format!("That track cannot be driven: {:?}", faults[0]))?;
+        let course = track.check().map_err(|faults| {
+            Nothing::Said(format!("That track cannot be driven: {:?}", faults[0]))
+        })?;
         let fresh = Run::new(Arc::new(course));
         let attempt = Attempt::new(fresh.clone(), SKILLS[0]);
         Ok(Self {
@@ -138,14 +184,34 @@ impl Preparing {
         })
     }
 
-    /// The track to show meanwhile, if it is known already, and its fingerprint.
-    pub fn course(&self) -> Option<(Arc<Course>, u64)> {
+    fn sent(wanted: Wanted, parcel: Parcel) -> Result<Self, Nothing> {
+        let Ok(course) = parcel.track.check() else {
+            return Err(Nothing::Unfinished(Box::new(parcel)));
+        };
+        let Parcel {
+            name, track, run, ..
+        } = parcel;
+        let fresh = Run::new(Arc::new(course));
+        let trial = Trial::new(track.clone(), fresh.clone(), run);
+        let mut ready = Ready::new(wanted.clone(), track, fresh, Some(trial));
+        if !name.is_empty() {
+            ready.name = name;
+        }
+        if parcel.damaged {
+            "Its builder's run is from another version of the game".clone_into(&mut ready.note);
+        }
+        Ok(Self {
+            wanted,
+            work: Work::There(Some(Box::new(ready))),
+            share: 0.0,
+        })
+    }
+
+    /// The track to show meanwhile, if it is known already.
+    pub fn course(&self) -> Option<&Track> {
         match &self.work {
-            Work::Making(_) => None,
-            Work::Driving(driving) => {
-                let course = Arc::clone(&driving.fresh.course);
-                Some((course, driving.track.fingerprint()))
-            }
+            Work::Driving(driving) => Some(&driving.track),
+            _ => None,
         }
     }
 
@@ -158,17 +224,15 @@ impl Preparing {
         let until = Instant::now() + time;
         while Instant::now() < until {
             match &mut self.work {
+                Work::There(ready) => return Ok(ready.take().map(|ready| *ready)),
                 Work::Making(generator) => match generator.step() {
                     Progress::Working(share) => self.share = share,
                     Progress::Done(made) => {
                         let id = generator.id;
-                        return Ok(Some(Ready {
-                            wanted: Wanted::Seed(id),
-                            track: made.track,
-                            fresh: Run::new(Arc::clone(&made.course)),
-                            course: made.course,
-                            runs: made.runs,
-                        }));
+                        let fresh = Run::new(made.course);
+                        let trial = Trial::driven(made.track.clone(), fresh.clone(), made.runs);
+                        let wanted = Wanted::Seed(id);
+                        return Ok(Some(Ready::new(wanted, made.track, fresh, Some(trial))));
                     }
                     Progress::GaveUp => {
                         // Few seeds lead nowhere; the next one takes their place, and is named.
@@ -209,13 +273,10 @@ impl Driving {
             let recording = Recording::of(&self.attempt.run, &self.track, controls);
             self.runs.push(recording.expect("a finished run"));
             let Some(&skill) = SKILLS.get(self.runs.len()) else {
-                return Ok(Some(Ready {
-                    wanted: wanted.clone(),
-                    track: self.track.clone(),
-                    course: Arc::clone(&self.fresh.course),
-                    fresh: self.fresh.clone(),
-                    runs: std::mem::take(&mut self.runs),
-                }));
+                let (track, fresh) = (self.track.clone(), self.fresh.clone());
+                let runs = std::mem::take(&mut self.runs);
+                let trial = Trial::driven(track.clone(), fresh.clone(), runs);
+                return Ok(Some(Ready::new(wanted.clone(), track, fresh, Some(trial))));
             };
             self.attempt = Attempt::new(self.fresh.clone(), skill);
         }

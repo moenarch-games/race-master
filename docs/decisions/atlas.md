@@ -9,6 +9,8 @@ what is recommended; nothing below "Open" is decided.
 - **Its direction.** 2026-12-24: "I want it more like Trackmania I think". The "I think" is part of it:
   this is the direction now, not a specification. It replaced a rally game that had been proposed.
 - **Its name.** 2026-12-24: "Call it Race Master".
+- **Players build tracks.** 2026-12-25: "start the track editor milestone for Race Master". That there is
+  an editor is decided; how it works is not, and each choice in it is a question below.
 - **Art comes from Blender.** Said for the sister games ("use Blender of course") and taken over here.
 
 What follows from the direction (short tracks from pieces, instant restarts, one fast arcade car,
@@ -32,13 +34,52 @@ are listed as open.
 ### Tracks
 
 - **Which pieces, on what grid?** Now: 42 pieces on 32 m cells and 4 m levels, the road 14 m wide.
-  *Recommended:* after the editor, by what people miss; half loops and pieces that leave a wall upwards
-  first.
+  *Recommended:* now that people build, by what they miss. The editor's maker missed half loops, a bend that
+  climbs, a piece that forks a road's height by one level (all climbs are two or more), and a join from
+  wall to wall.
 - **Which surfaces?** Now: tarmac and dirt. *Recommended:* ice next, it asks for other driving than both;
   no surface that only slows down.
-- **Generated or made by hand?** Now: ten standing tracks picked from generated ones, and any seed.
-  *Recommended:* build the track editor next; tracks are plain data with one check for both kinds, and the
-  short text form is made to be sent.
+- **Generated or made by hand?** Now: both. Ten standing tracks picked from generated ones, any seed, and
+  what players build. *Recommended:* once good tracks were sent around for a while, replace some of the ten
+  by built ones.
+
+### Building
+
+- **How are pieces placed?** Now: the next piece offers itself at the open end and one key lays it, so a road
+  grows without aiming; away from an end the piece follows the pointer over the grid, at a level that is set.
+  Changing a piece in the middle takes along what follows. A piece that would go through another is refused;
+  one whose steepness does not match is laid and marked. *Recommended:* keep, and watch two people who have
+  not seen it build their first loop.
+- **What does a track need before it can be sent?** Now: a link needs a whole road from start to finish and
+  somebody who came through, a machine driver or the builder. A file needs nothing, so that unfinished
+  tracks can be passed on. *Recommended:* keep; it is the least that spares others a track nobody can drive.
+- **Where do medal times come from when the machine cannot finish?** Now: from the three drivers if all
+  finish. Else the fastest who did, a driver or the builder, sets gold; silver is a tenth more and bronze
+  four tenths. A better time of the builder's makes gold harder. *Recommended:* keep, and let builders
+  loosen, never tighten, the times later if they ask for it.
+- **What does a link carry?** Now: everything, as there is no server: road, scenery, name, and the builder's
+  best run as proof and ghost, up to 8,000 characters. A run that does not fit stays out, which is said; if
+  only that run shows the way, a file has to do. *Recommended:* keep until tracks have a home on a server;
+  then a link is a short number.
+- **How large may a track be?** Now: 220 pieces and 40 things around it, within 3.2 km of the middle and 24
+  levels (96 m) high. The longest takes a driver over five minutes. *Recommended:* keep; nothing is slow at that size, but
+  no try should take that long.
+- **What happens to stored tracks and times when the game changes?** Now: tracks open for ever; one that no
+  longer fits, because a piece got another shape, opens with its faults marked. Times belong to exact
+  physics: a run from another version does not count, and the medals are driven anew. *Recommended:* keep,
+  and change the physics seldom and all at once.
+- **Can scenery be placed?** Now: yes, twelve things on the water, which no car touches and which change no
+  times. *Recommended:* keep it that light; signs beside the road next, if people get lost.
+- **Can the machine be asked to go on?** Now: yes, one key lays a stretch of about 260 m at the open end that
+  all three drivers came over, in the hardness of the five levels. *Recommended:* keep; later a stretch
+  between two ends.
+- **Can it be built with a gamepad alone?** Now: laying, choosing, turning, raising, undoing, driving and
+  looking around work; choosing pieces that lie already, names and files need mouse and keyboard.
+  *Recommended:* leave it until somebody plays on a sofa.
+- **Where could sent tracks live later?** Now: nowhere but with those who have the link or file.
+  *Recommended:* a small server that keeps tracks by a short number and drives every run again before it
+  takes its time, together with the shared times below. It costs running it and looking after what
+  strangers upload; not before many links are sent.
 
 ### Look
 

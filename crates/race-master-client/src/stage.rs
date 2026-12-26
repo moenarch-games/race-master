@@ -3,13 +3,14 @@
 
 use crate::kit::{self, BANKS, HEADS, Kit, Model, Part, ROCKS};
 use crate::models::{self, ORANGE, SKY, TEAL, vec3};
+use crate::pictures::Sheet;
 use crate::shape::Dice;
 use crate::texture;
 use race_master_sim::car::{Car, Motion, build};
 use race_master_sim::math::Quaternion;
-use race_master_sim::piece::Frame;
+use race_master_sim::piece::{Frame, Piece, Role};
 use race_master_sim::surface::Surface;
-use race_master_sim::track::{Course, Placed};
+use race_master_sim::track::{Placed, Prop, Spot, Track};
 use render_engine::glam::{EulerRot, IVec2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::StandardMaterial;
 use render_engine::mesh::MeshData;
@@ -84,6 +85,34 @@ pub enum Coat {
     Ghost(Vec3),
 }
 
+/// Whose something is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Of {
+    Nobody,
+    /// The track's part of this number.
+    Part(usize),
+    /// The thing beside the track of this number.
+    Prop(usize),
+    /// The light of the checkpoint on the piece that lies here.
+    Light(Spot),
+}
+
+/// A part of a model that shall stand somewhere.
+struct Thing {
+    model: Rc<Model>,
+    part: usize,
+    base: Instance,
+    of: Of,
+}
+
+/// Which model and which part of it, and exactly where.
+type Key = (*const Model, usize, [u32; 16]);
+
+fn key(model: &Rc<Model>, part: usize, base: &Instance) -> Key {
+    let place = base.world_from_local.to_cols_array().map(f32::to_bits);
+    (Rc::as_ptr(model), part, place)
+}
+
 /// A part of a model that stands in the world.
 struct Standing {
     id: InstanceId,
@@ -91,10 +120,53 @@ struct Standing {
     base: Instance,
     model: Rc<Model>,
     part: usize,
+    of: Of,
     /// The middle of what the model fills, and how much larger it is than made.
     middle: Vec3,
     scale: f32,
     level: usize,
+}
+
+/// No level is this one: what has it is set anew when it is shown next.
+const ANEW: usize = usize::MAX;
+
+/// Things that stand and are exchanged for others. Only what changes is touched: a piece laid on a
+/// track of two hundred costs a piece.
+#[derive(Default)]
+struct Layer(Vec<Standing>);
+
+impl Layer {
+    fn settle(&mut self, world: &mut World, wanted: Vec<Thing>) {
+        let mut old: HashMap<Key, Vec<Standing>> = HashMap::new();
+        for standing in self.0.drain(..) {
+            let key = key(&standing.model, standing.part, &standing.base);
+            old.entry(key).or_default().push(standing);
+        }
+        let mut fresh = Vec::new();
+        for thing in wanted {
+            let key = key(&thing.model, thing.part, &thing.base);
+            if let Some(mut standing) = old.get_mut(&key).and_then(Vec::pop) {
+                standing.of = thing.of;
+                standing.wear(thing.base.appearance);
+                self.0.push(standing);
+            } else {
+                fresh.push(thing);
+            }
+        }
+        let mut free = old.into_values().flatten();
+        for thing in fresh {
+            let id = if let Some(other) = free.next() {
+                world.set_instance(other.id, thing.base);
+                other.id
+            } else {
+                world.add_instance(thing.base)
+            };
+            self.0.push(Standing::new(id, thing));
+        }
+        for standing in free {
+            world.remove_instance(standing.id);
+        }
+    }
 }
 
 struct Rotor {
@@ -103,12 +175,31 @@ struct Rotor {
     phase: f32,
 }
 
+/// Where things stand besides the track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coast {
+    /// Grown from a seed around this very track.
+    About(u32),
+    /// The one stretch of coast on which people build. It stays as it is while a track grows, but
+    /// for what is in the road's way, and is the same for whoever is sent the track.
+    Open,
+}
+
+/// Drawn over a track that is being built.
+#[derive(Default)]
+pub struct Overlay {
+    /// See-through pieces and things, in a colour.
+    pub parts: Vec<(Placed, Vec3)>,
+    pub props: Vec<(Prop, Vec3)>,
+    /// The kit's `mark.*`: which, where, colour and how solid.
+    pub marks: Vec<(&'static str, Mat4, Vec3, f32)>,
+}
+
 pub struct Stage {
     kit: Kit,
     /// Stands still and goes with the track.
-    track: Vec<Standing>,
-    /// Where the lights of the checkpoints are in `track`.
-    lights: Vec<usize>,
+    track: Layer,
+    overlay: Layer,
     rotors: Vec<Rotor>,
     sky: (InstanceId, Instance),
     sea: (InstanceId, Instance),
@@ -135,11 +226,22 @@ fn unshadowed(mut instance: Instance) -> Instance {
 }
 
 /// Where a frame of the road stands: −Z ahead.
-fn standing(frame: &Frame) -> Mat4 {
+pub fn standing(frame: &Frame) -> Mat4 {
     let turn = Mat3::from_cols(vec3(frame.right()), vec3(frame.up), -vec3(frame.ahead));
     Mat4::from_translation(vec3(frame.at)) * Mat4::from_mat3(turn)
 }
 
+/// The gate over a piece, its light, and how far along the piece it stands.
+pub fn gate_over(piece: &Piece) -> Option<(&'static str, &'static str, f32)> {
+    Some(match (piece.role, piece.gate) {
+        (Role::Start, _) => ("gate.start", "gate.start-light", piece.spawn + 3.4),
+        (Role::Finish, Some(along)) => ("gate.finish", "gate.finish-light", along),
+        (_, Some(along)) => ("gate.check", "gate.check-light", along),
+        _ => return None,
+    })
+}
+
+/// Where the piece's own space is.
 fn standing_at(part: &Placed) -> Mat4 {
     let turn = Mat3::from_rotation_y(-std::f32::consts::FRAC_PI_2 * f32::from(part.at.turn));
     Mat4::from_translation(vec3(part.at.place())) * Mat4::from_mat3(turn)
@@ -155,6 +257,34 @@ fn afloat(at: Vec2, turn: f32, scale: f32) -> Mat4 {
 }
 
 impl Standing {
+    fn new(id: InstanceId, thing: Thing) -> Self {
+        let place = thing.base.world_from_local;
+        Self {
+            id,
+            base: thing.base,
+            middle: place.transform_point3(thing.model.middle()),
+            scale: place.x_axis.length(),
+            model: thing.model,
+            part: thing.part,
+            of: thing.of,
+            level: ANEW,
+        }
+    }
+
+    fn wear(&mut self, appearance: Appearance) {
+        if self.base.appearance != appearance {
+            self.base.appearance = appearance;
+            self.level = ANEW;
+        }
+    }
+
+    fn tint(&mut self, tint: Vec3) {
+        self.wear(Appearance {
+            tint,
+            ..self.base.appearance
+        });
+    }
+
     /// Its instance as the eye sees it.
     fn seen(&mut self, eye: Vec3, fov: f32, tilt: Mat4) -> Instance {
         let distance = self.middle.distance(eye);
@@ -168,6 +298,7 @@ impl Standing {
 }
 
 /// Which cells near the road are taken, and where the track lies.
+#[derive(Clone)]
 struct Room {
     taken: HashSet<IVec2>,
     middle: Vec2,
@@ -177,21 +308,36 @@ struct Room {
 impl Room {
     const CELL: f32 = 16.0;
 
-    fn of(course: &Course) -> Self {
+    fn of(parts: &[Placed]) -> Self {
         let mut taken = HashSet::new();
         let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-        let mut along = 0.0;
-        while along < course.length {
-            let at = vec3(course.at(along).at);
-            let at = Vec2::new(at.x, at.z);
-            (low, high) = (low.min(at), high.max(at));
-            taken.insert((at / Self::CELL).round().as_ivec2());
-            along += 8.0;
+        for part in parts {
+            let piece = part.piece();
+            let mut along = 0.0;
+            while along < piece.length {
+                let at = vec3(part.frame(piece.at(along)).at);
+                let at = Vec2::new(at.x, at.z);
+                (low, high) = (low.min(at), high.max(at));
+                taken.insert((at / Self::CELL).round().as_ivec2());
+                along += 8.0;
+            }
+        }
+        if parts.is_empty() {
+            return Self::open();
         }
         Self {
             taken,
             middle: (low + high) / 2.0,
             reach: ((high - low) / 2.0).length(),
+        }
+    }
+
+    /// Nothing but sea, for [`Coast::Open`].
+    fn open() -> Self {
+        Self {
+            taken: HashSet::new(),
+            middle: Vec2::ZERO,
+            reach: 420.0,
         }
     }
 
@@ -258,16 +404,21 @@ impl Stage {
             sky: (world.add_instance(dome), dome),
             sea: (world.add_instance(sheet), sheet),
             kit,
-            track: Vec::new(),
-            lights: Vec::new(),
+            track: Layer::default(),
+            overlay: Layer::default(),
             rotors: Vec::new(),
             cars: Vec::new(),
             tilt: Mat4::IDENTITY,
         })
     }
 
+    /// The palette's pictures.
+    pub fn pictures(&self) -> &Sheet {
+        &self.kit.pictures
+    }
+
     /// One part of a model at `place`; what shines casts no shadow.
-    fn stand(&self, world: &mut World, model: &Rc<Model>, part: usize, place: Mat4) -> Standing {
+    fn thing(&self, model: &Rc<Model>, part: usize, place: Mat4, of: Of) -> Thing {
         let Part { name, meshes } = &model.parts[part];
         let shines = name.ends_with("-light") || name.ends_with("-lamp");
         let base = if shines {
@@ -275,48 +426,66 @@ impl Stage {
         } else {
             instance(meshes[0], self.kit.lit, place)
         };
-        Standing {
-            id: world.add_instance(base),
-            base,
-            part,
-            middle: place.transform_point3(model.middle()),
-            scale: place.x_axis.length(),
-            level: 0,
+        Thing {
             model: Rc::clone(model),
+            part,
+            base,
+            of,
         }
     }
 
-    /// Stands the model of this name at `place`; where its first part is in `track`.
-    fn put(&mut self, world: &mut World, name: &str, place: Mat4) -> usize {
+    /// The whole model of this name at `place`.
+    fn model(&self, name: &str, place: Mat4, of: Of) -> Vec<Thing> {
         let model = self.kit.get(name);
-        let first = self.track.len();
-        for part in 0..model.parts.len() {
-            let standing = self.stand(world, &model, part, place);
-            self.track.push(standing);
-        }
-        first
+        let parts = 0..model.parts.len();
+        parts
+            .map(|part| self.thing(&model, part, place, of))
+            .collect()
     }
 
-    /// Takes the old track and its coast down and builds another.
-    pub fn build(&mut self, world: &mut World, course: &Course, seed: u32) {
-        let rotors = self.rotors.drain(..).map(|rotor| rotor.standing);
-        for standing in self.track.drain(..).chain(rotors) {
-            world.remove_instance(standing.id);
+    /// Puts this track and its coast up; what stood there already stays.
+    pub fn build(&mut self, world: &mut World, track: &Track, coast: Coast) {
+        for rotor in self.rotors.drain(..) {
+            world.remove_instance(rotor.standing.id);
         }
-        self.lights.clear();
-        self.tilt = Mat4::IDENTITY;
-        for part in &course.parts {
-            self.road(world, part);
+        let mut things = Vec::new();
+        let mut filled: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
+        for part in &track.parts {
+            for (cell, low, _) in part.cells() {
+                filled.entry(cell).or_default().push(low);
+            }
         }
-        self.gates(world, course);
-        self.pylons(world, course);
-        self.signs(world, course);
-        let mut room = Room::of(course);
-        self.stands(world, course, &mut room);
-        self.coast(world, &mut room, seed);
+        for (i, part) in track.parts.iter().enumerate() {
+            self.road(&mut things, part, Of::Part(i));
+            self.gate(&mut things, part, Of::Part(i));
+            self.pylons(&mut things, part, &filled);
+            self.sign(&mut things, part);
+        }
+        let mut room = Room::of(&track.parts);
+        for (i, prop) in track.scenery.iter().enumerate() {
+            self.prop(&mut things, prop, Of::Prop(i));
+            let at = vec3(prop.place());
+            room.take(Vec2::new(at.x, at.z), prop.kind().radius);
+        }
+        self.seats(&mut things, &track.parts, &mut room);
+        match coast {
+            Coast::About(seed) => {
+                for (more, ..) in self.coast(world, &mut room, seed) {
+                    things.extend(more);
+                }
+            }
+            Coast::Open => {
+                for (more, at, radius) in self.coast(world, &mut Room::open(), 24) {
+                    if room.free(at, radius) {
+                        things.extend(more);
+                    }
+                }
+            }
+        }
+        self.track.settle(world, things);
     }
 
-    fn road(&mut self, world: &mut World, placed: &Placed) {
+    fn road(&self, things: &mut Vec<Thing>, placed: &Placed, of: Of) {
         let model = self.kit.get(&format!("track.{}", placed.piece().id));
         let dirt = placed.surface == Surface::Dirt;
         let place = standing_at(placed);
@@ -328,49 +497,42 @@ impl Stage {
                 _ => true,
             };
             if there {
-                let standing = self.stand(world, &model, i, place);
-                self.track.push(standing);
+                things.push(self.thing(&model, i, place, of));
             }
         }
     }
 
-    fn gates(&mut self, world: &mut World, course: &Course) {
-        let start = course.at(course.spawn() + 3.4);
-        let gates = course.gates.iter().map(|gate| gate.frame);
-        let finish = course.gates.len();
-        for (i, frame) in std::iter::once(start).chain(gates).enumerate() {
-            let (gate, light) = if i == 0 {
-                ("gate.start", "gate.start-light")
-            } else if i == finish {
-                ("gate.finish", "gate.finish-light")
-            } else {
-                ("gate.check", "gate.check-light")
-            };
-            let place = standing(&frame);
-            self.put(world, gate, place);
-            let light = self.put(world, light, place);
-            if i > 0 && i < finish {
-                self.track[light].base.appearance.tint = ORANGE;
-                self.lights.push(light);
+    fn gate(&self, things: &mut Vec<Thing>, placed: &Placed, of: Of) {
+        let piece = placed.piece();
+        let Some((gate, light, along)) = gate_over(piece) else {
+            return;
+        };
+        let place = standing(&placed.frame(piece.at(along)));
+        things.extend(self.model(gate, place, of));
+        let lights = things.len();
+        things.extend(self.model(light, place, of));
+        if piece.role == Role::Gate {
+            for light in &mut things[lights..] {
+                light.base.appearance.tint = ORANGE;
+                light.of = Of::Light(placed.at);
             }
         }
     }
 
-    /// Columns under the road where nothing is in their way.
-    fn pylons(&mut self, world: &mut World, course: &Course) {
-        let mut filled: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
-        for part in &course.parts {
-            for (cell, low, high) in part.cells() {
-                filled.entry(cell).or_default().push((low, high));
-            }
-        }
-        let mut along = 16.0;
-        while along < course.length {
-            let frame = course.at(along);
-            let (part, inside) = course.find(along);
-            along += 32.0;
+    /// Columns under a piece where nothing is in their way.
+    fn pylons(
+        &self,
+        things: &mut Vec<Thing>,
+        placed: &Placed,
+        filled: &HashMap<(i32, i32), Vec<i32>>,
+    ) {
+        let piece = placed.piece();
+        let count = (piece.length / 32.0).round().max(1.0);
+        for i in 0..count as usize {
+            let along = piece.length * (i as f32 + 0.5) / count;
+            let frame = placed.frame(piece.at(along));
             let (at, up) = (vec3(frame.at), vec3(frame.up));
-            if up.y < 0.94 || !course.parts[part].piece().paved(inside) {
+            if up.y < 0.94 || !piece.paved(along) {
                 continue;
             }
             // Whose cell is this, and is another road below it?
@@ -380,11 +542,8 @@ impl Stage {
                 ((at.x / 16.0).round() as i32, (at.z / 16.0).round() as i32),
             ];
             let level = (at.y / 4.0) as i32;
-            let below = candidates
-                .iter()
-                .filter_map(|cell| filled.get(cell))
-                .flatten();
-            if below.into_iter().any(|&(low, _)| low < level - 2) {
+            let below = candidates.iter().filter_map(|cell| filled.get(cell));
+            if below.flatten().any(|&low| low < level - 2) {
                 continue;
             }
             let head = standing(&frame);
@@ -392,64 +551,84 @@ impl Stage {
             let top = head.transform_point3(Vec3::NEG_Y * 3.8);
             let foot = Mat4::from_translation(top.with_y(0.0));
             let shaft = foot * Mat4::from_scale(Vec3::new(1.0, top.y / 4.0, 1.0));
-            self.put(world, "pylon.head", head);
-            self.put(world, "pylon.shaft", shaft);
-            self.put(world, "pylon.foot", foot);
+            things.extend(self.model("pylon.head", head, Of::Nobody));
+            things.extend(self.model("pylon.shaft", shaft, Of::Nobody));
+            things.extend(self.model("pylon.foot", foot, Of::Nobody));
         }
     }
 
-    /// A board outside every tight bend, looking to who comes.
-    fn signs(&mut self, world: &mut World, course: &Course) {
-        for (placed, &begins) in course.parts.iter().zip(&course.begins) {
-            let (enters, turn) = (course.at(begins), placed.piece().turn);
-            let middle = course.at(begins + placed.piece().length * 0.45);
-            let id = &placed.piece().id;
-            let tight = ["bend-1", "bend-2", "bank-2"]
-                .iter()
-                .any(|bend| id.starts_with(bend));
-            if !tight || middle.up.1 < 0.8 {
-                continue;
-            }
-            let (sign, side) = if turn == 1 {
-                ("sign.right", -1.0)
-            } else {
-                ("sign.left", 1.0)
-            };
-            let out = vec3(middle.at) + vec3(middle.right()) * (side * (middle.half + 3.2));
-            let ahead = vec3(enters.ahead)
-                .with_y(0.0)
-                .lerp(vec3(middle.ahead).with_y(0.0), 0.5);
-            let turned = Quat::from_rotation_arc(Vec3::NEG_Z, ahead.normalize_or(Vec3::NEG_Z));
-            let place = Mat4::from_rotation_translation(turned, out);
-            self.put(world, sign, place);
+    /// A board outside a tight bend, looking to who comes.
+    fn sign(&self, things: &mut Vec<Thing>, placed: &Placed) {
+        let piece = placed.piece();
+        let frame = |share: f32| placed.frame(piece.at(piece.length * share));
+        let (enters, middle) = (frame(0.0), frame(0.45));
+        let tight = ["bend-1", "bend-2", "bank-2"]
+            .iter()
+            .any(|bend| piece.id.starts_with(bend));
+        if !tight || middle.up.1 < 0.8 {
+            return;
+        }
+        let (sign, side) = if piece.turn == 1 {
+            ("sign.right", -1.0)
+        } else {
+            ("sign.left", 1.0)
+        };
+        let out = vec3(middle.at) + vec3(middle.right()) * (side * (middle.half + 3.2));
+        let ahead = vec3(enters.ahead)
+            .with_y(0.0)
+            .lerp(vec3(middle.ahead).with_y(0.0), 0.5);
+        let turned = Quat::from_rotation_arc(Vec3::NEG_Z, ahead.normalize_or(Vec3::NEG_Z));
+        let place = Mat4::from_rotation_translation(turned, out);
+        things.extend(self.model(sign, place, Of::Nobody));
+    }
+
+    /// What somebody put beside the track.
+    fn prop(&self, things: &mut Vec<Thing>, prop: &Prop, of: Of) {
+        let id = prop.kind().id;
+        let at = vec3(prop.place());
+        let turn = -std::f32::consts::FRAC_PI_4 * f32::from(prop.turn);
+        let place = afloat(Vec2::new(at.x, at.z), turn, 1.0);
+        things.extend(self.model(id, place, of));
+        if id == "tower.light" {
+            things.extend(self.model("tower.light-lamp", place, of));
+            things.extend(self.model(BANKS[0], place, of));
         }
     }
 
     /// People beside the start and the finish.
-    fn stands(&mut self, world: &mut World, course: &Course, room: &mut Room) {
+    fn seats(&self, things: &mut Vec<Thing>, parts: &[Placed], room: &mut Room) {
         const RADIUS: f32 = 15.0;
-        let finish = course.gates.last().map_or(course.length, |gate| gate.along);
-        for along in [course.spawn() + 4.0, finish] {
-            let frame = course.at(along);
+        for placed in parts {
+            let piece = placed.piece();
+            let along = match piece.role {
+                Role::Start => piece.spawn + 4.0,
+                Role::Finish => piece.gate.unwrap_or(0.0),
+                _ => continue,
+            };
+            let frame = placed.frame(piece.at(along));
             for side in [-1.0f32, 1.0] {
                 let out = vec3(frame.right()) * side;
                 let place = (0..5).map(|i| vec3(frame.at) + out * (34.0 + 6.0 * i as f32));
                 let mut place = place.map(|at| Vec2::new(at.x, at.z));
                 if let Some(at) = place.find(|at| room.free(*at, RADIUS)) {
                     // They look at the road.
-                    self.put(
-                        world,
-                        "stand.seats",
-                        afloat(at, (-out.x).atan2(-out.z), 1.0),
-                    );
+                    let place = afloat(at, (-out.x).atan2(-out.z), 1.0);
+                    things.extend(self.model("stand.seats", place, Of::Nobody));
                     room.take(at, RADIUS);
                 }
             }
         }
     }
 
-    fn coast(&mut self, world: &mut World, room: &mut Room, seed: u32) {
+    /// Everything else, group by group, each with its place and radius.
+    fn coast(
+        &mut self,
+        world: &mut World,
+        room: &mut Room,
+        seed: u32,
+    ) -> Vec<(Vec<Thing>, Vec2, f32)> {
         const TAU: f32 = std::f32::consts::TAU;
+        let mut groups = Vec::new();
         let mut dice = Dice::new(seed ^ 0x5ea);
         let (middle, reach) = (room.middle, room.reach);
         // The tall things first, while there is room: a lighthouse and a crane that can be seen from
@@ -462,9 +641,10 @@ impl Stage {
                 let at = room.somewhere(&mut dice, reach * 0.4, reach + 160.0);
                 if room.free(at, radius) {
                     let place = afloat(at, dice.between(0.0, TAU), 1.0);
-                    for name in names {
-                        self.put(world, name, place);
-                    }
+                    let things = names
+                        .iter()
+                        .flat_map(|name| self.model(name, place, Of::Nobody));
+                    groups.push((things.collect(), at, radius));
                     room.take(at, radius);
                     break;
                 }
@@ -488,7 +668,8 @@ impl Stage {
             };
             let scale = dice.between(0.6, 1.3) * if near { 1.0 } else { 1.5 };
             if room.free(at, radius * scale) {
-                self.put(world, name, afloat(at, dice.between(0.0, TAU), scale));
+                let place = afloat(at, dice.between(0.0, TAU), scale);
+                groups.push((self.model(name, place, Of::Nobody), at, radius * scale));
                 room.take(at, radius * scale * 0.7);
             }
         }
@@ -500,7 +681,8 @@ impl Stage {
             };
             let at = room.somewhere(&mut dice, 0.0, reach + 120.0);
             if room.free(at, radius) {
-                self.put(world, name, afloat(at, dice.between(0.0, TAU), 1.0));
+                let place = afloat(at, dice.between(0.0, TAU), 1.0);
+                groups.push((self.model(name, place, Of::Nobody), at, radius));
             }
         }
         // A row of turbines out at sea.
@@ -511,15 +693,16 @@ impl Stage {
             let at =
                 middle + Vec2::from_angle(row) * (reach + 420.0) + way * (i as f32 - 3.0) * 260.0;
             let tower = afloat(at, 0.6, 1.0);
-            self.put(world, "wind.tower", tower);
             let hub = tower * Mat4::from_translation(self.kit.hub);
-            let standing = self.stand(world, &rotor, 0, hub);
-            let phase = dice.between(0.0, TAU);
+            let thing = self.thing(&rotor, 0, hub, Of::Nobody);
+            let id = world.add_instance(thing.base);
             self.rotors.push(Rotor {
-                standing,
+                standing: Standing::new(id, thing),
                 hub,
-                phase,
+                phase: dice.between(0.0, TAU),
             });
+            // Nothing makes way for a road so far out.
+            groups.push((self.model("wind.tower", tower, Of::Nobody), at, 0.0));
         }
         // Land far away.
         for i in 0..6usize {
@@ -528,20 +711,66 @@ impl Stage {
             let at = middle + Vec2::new(turn.sin(), turn.cos()) * far;
             let scale = dice.between(0.9, 1.4);
             let place = afloat(at, turn + std::f32::consts::PI, scale);
-            let first = self.put(world, HEADS[i % 2], place);
-            self.track[first].base.shadow = ShadowCasting::NONE;
+            let mut land = self.model(HEADS[i % 2], place, Of::Nobody);
+            for thing in &mut land {
+                thing.base.shadow = ShadowCasting::NONE;
+            }
+            groups.push((land, at, 0.0));
+        }
+        groups
+    }
+
+    /// What is drawn over a track that is being built.
+    pub fn lay_over(&mut self, world: &mut World, overlay: &Overlay) {
+        let mut things = Vec::new();
+        let see_through = |things: &mut [Thing], tint: Vec3| {
+            for thing in things {
+                thing.base.shadow = ShadowCasting::NONE;
+                thing.base.appearance.tint = tint;
+                thing.base.appearance.fade = 0.62;
+            }
+        };
+        for (part, tint) in &overlay.parts {
+            let from = things.len();
+            self.road(&mut things, part, Of::Nobody);
+            self.gate(&mut things, part, Of::Nobody);
+            see_through(&mut things[from..], *tint);
+        }
+        for (prop, tint) in &overlay.props {
+            let from = things.len();
+            self.prop(&mut things, prop, Of::Nobody);
+            see_through(&mut things[from..], *tint);
+        }
+        for &(name, place, tint, solid) in &overlay.marks {
+            for mut thing in self.model(name, place, Of::Nobody) {
+                thing.base.material = self.kit.glow;
+                thing.base.shadow = ShadowCasting::NONE;
+                thing.base.appearance.tint = tint;
+                thing.base.appearance.fade = solid;
+                things.push(thing);
+            }
+        }
+        self.overlay.settle(world, things);
+    }
+
+    /// Colours the track's parts and the things beside it by their numbers.
+    pub fn paint(&mut self, part: impl Fn(usize) -> Vec3, prop: impl Fn(usize) -> Vec3) {
+        for standing in &mut self.track.0 {
+            match standing.of {
+                Of::Part(i) => standing.tint(part(i)),
+                Of::Prop(i) => standing.tint(prop(i)),
+                _ => {}
+            }
         }
     }
 
-    /// Lets the gates show which checkpoints were passed.
-    pub fn passed(&mut self, count: usize) {
-        for (i, &light) in self.lights.iter().enumerate() {
-            let tint = if i < count { TEAL * 1.3 } else { ORANGE };
-            let light = &mut self.track[light];
-            if light.base.appearance.tint != tint {
-                light.base.appearance.tint = tint;
-                // No level is this one: it is set anew when it is shown next.
-                light.level = usize::MAX;
+    /// Lets the gates show which checkpoints were passed: the ones on the pieces that lie at these
+    /// spots.
+    pub fn passed(&mut self, gates: &[Spot]) {
+        for standing in &mut self.track.0 {
+            if let Of::Light(spot) = standing.of {
+                let passed = gates.contains(&spot);
+                standing.tint(if passed { TEAL * 1.3 } else { ORANGE });
             }
         }
     }
@@ -558,7 +787,7 @@ impl Stage {
     ) {
         let turned = tilt != self.tilt;
         self.tilt = tilt;
-        for standing in &mut self.track {
+        for standing in self.track.0.iter_mut().chain(&mut self.overlay.0) {
             let before = standing.level;
             let seen = standing.seen(eye, fov, tilt);
             if turned || standing.level != before {
