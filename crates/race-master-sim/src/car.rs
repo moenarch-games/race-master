@@ -260,7 +260,7 @@ pub struct Car {
 }
 
 /// How a car stands to a pad.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pad {
     /// There is none under any wheel.
     #[default]

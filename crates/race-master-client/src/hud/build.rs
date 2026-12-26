@@ -15,7 +15,8 @@ use crate::prepare::LEVEL_NAMES;
 use race_master_sim::medals::{Medals, Reference};
 use race_master_sim::piece::PIECES;
 use race_master_sim::replay::clock;
-use race_master_sim::track::PROPS;
+use race_master_sim::surface::Surface;
+use race_master_sim::track::{PROPS, Side as Lies};
 use render_engine::glam::{Vec2, Vec4};
 
 /// A track being built, for the HUD.
@@ -326,9 +327,9 @@ impl Hud {
             Surface::Ice => "Ice",
         };
         let (side, left) = match builder.pad() {
-            Some(Side::Middle) => ("Pad middle", false),
-            Some(Side::Left) => ("Pad left", true),
-            Some(Side::Right) => ("Pad right", true),
+            Some(Lies::Middle) => ("Pad middle", false),
+            Some(Lies::Left) => ("Pad left", true),
+            Some(Lies::Right) => ("Pad right", true),
             None if left => ("Left", true),
             None => ("Right", false),
         };

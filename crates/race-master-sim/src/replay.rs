@@ -15,7 +15,7 @@ use crate::{TICK, TICKS};
 
 /// Raised by every change to how the car drives or a run is judged: the car's numbers, the tyres,
 /// the step, physics-engine's revision. `tests/replays.rs` fails when that was forgotten.
-pub const RULES: u16 = 1;
+pub const RULES: u16 = 2;
 
 const MAGIC: [u8; 4] = *b"RMRN";
 /// A run is given up after this long (ticks): ten minutes.
@@ -221,6 +221,12 @@ impl Attempt {
     #[must_use]
     pub fn new(run: Run, skill: Skill) -> Self {
         let driver = Driver::new(&run.course, skill);
+        Self::with(run, driver)
+    }
+
+    /// With a driver that has looked at the course already.
+    #[must_use]
+    pub fn with(run: Run, driver: Driver) -> Self {
         Self {
             run,
             driver,

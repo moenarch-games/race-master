@@ -140,7 +140,7 @@ fn search(course: &Arc<Course>, fresh: &Run, gold: &Line, rounds: usize) -> Foun
     let whole = best.time.unwrap_or(0);
     for round in 0..rounds {
         for pad in 0..aims.len() {
-            for aim in [Aim::Take, Aim::Down, Aim::Pass] {
+            for aim in [Aim::Take, Aim::Pass] {
                 let mut other = aims.clone();
                 other[pad] = aim;
                 let new = drive(&skills, &other);
@@ -468,6 +468,31 @@ fn demands(audits: &[&Audit]) {
             .filter(|&i| t.brake[i] > 15 && (i == 0 || t.brake[i - 1] <= 15))
             .count() as f32
     };
+    // The different things a track asks for: what the level has, and what this one shows of it.
+    let kinds = |a: &Audit| {
+        let any = |of: &dyn Fn(&Placed) -> bool| usize::from(a.course.parts.iter().any(of));
+        let named = |names: &'static [&str]| {
+            any(&|part| names.iter().any(|name| part.piece().id.starts_with(name)))
+        };
+        any(&|part| part.surface == Surface::Dirt)
+            + any(&|part| part.surface.name() == "ice")
+            + usize::from(a.course.pads().iter().any(|pad| pad.1 != Side::Middle))
+            + named(&["bend-1", "bend-2", "bank-2"])
+            + named(&["narrow", "chicane"])
+            + named(&["jump", "drop"])
+            + named(&["wall"])
+            + named(&["loop"])
+    };
+    println!(
+        "  different things asked for, of 8: {:.1}; pads at the side: {} a minute",
+        mean(good.iter().map(|a| kinds(a) as f32)),
+        minute(&|a, _| a
+            .course
+            .pads()
+            .iter()
+            .filter(|p| p.1 != Side::Middle)
+            .count() as f32)
+    );
     let sum = |v: &[u32]| v.iter().sum::<u32>() as f32;
     println!(
         "{} tracks: gold {:.1} s, bronze +{:.0}%, silver +{:.0}%, one skill {:+.1}%, search {:+.1}%",
@@ -508,12 +533,10 @@ fn demands(audits: &[&Audit]) {
         let of = pads.iter().filter(|pad| (pad.0 == Side::Middle) == middle);
         let count = |aim: Aim, who: usize| of.clone().filter(|pad| pad.1[who] == aim).count();
         println!(
-            "  pads {name}: {}; gold takes {}, keeps down for {}; search takes {}, keeps down for {}",
+            "  pads {name}: {}; gold takes {}, search takes {}",
             of.clone().count(),
             count(Aim::Take, 0),
-            count(Aim::Down, 0),
-            count(Aim::Take, 1),
-            count(Aim::Down, 1)
+            count(Aim::Take, 1)
         );
     }
     let worth = good

@@ -7,7 +7,7 @@ use crate::controls::{self, Controls};
 use crate::models::{ORANGE, TEAL, vec3};
 use crate::palette::{self, title};
 use crate::stage::Overlay;
-use race_master_sim::driver::{Line, SKILLS};
+use race_master_sim::driver::{Aim, Line, SKILLS};
 use race_master_sim::edit::{
     Draft, Edit, No, carried, closed, fitting, inserted, mirrored, swapped,
 };
@@ -18,7 +18,7 @@ use race_master_sim::run::Run;
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{
     Course, Fault, HIGHEST, LOWEST, MOST_PIECES, Miss, PROP_STEP, PROPS, Placed, Prop, ROLL_IN,
-    Spot, Track,
+    Side, Spot, Track,
 };
 use render_engine::glam::{Mat4, Vec2, Vec3};
 use std::collections::BTreeSet;
@@ -1217,6 +1217,22 @@ impl Builder {
             }
         }
         if let (Some(trial), Some(course)) = (&self.trial, &self.course) {
+            // Whether a pad is worth the way to it decides whether it asks for anything.
+            if trial.done() {
+                for ((pad, side), aim) in course.pads().iter().zip(&trial.aims) {
+                    let text = match (side, aim) {
+                        (Side::Middle, Aim::Take) => continue,
+                        (Side::Middle, Aim::Pass) => "Gold is faster without this pad",
+                        (_, Aim::Take) => "Gold goes for this pad",
+                        (_, Aim::Pass) => "Not worth it: Gold leaves this pad",
+                    };
+                    notes.push(Note {
+                        at: vec3(course.at(pad.from).at) + Vec3::Y * 6.0,
+                        text: text.to_owned(),
+                        kind: Kind::Plain,
+                    });
+                }
+            }
             for (skill, run) in trial.drivers.iter().enumerate() {
                 if let Err(trouble) = run {
                     let at = vec3(course.at(trouble.along().min(course.length)).at);
@@ -1628,6 +1644,23 @@ mod tests {
             builder.act(controls::UNDO);
         }
         assert_eq!(builder.track(), &Builder::fresh());
+    }
+
+    #[test]
+    fn a_pad_is_laid_at_a_side_and_moved_across() {
+        let (mut builder, keys) = new();
+        builder.take_piece(number("boost"));
+        assert_eq!(builder.pad(), Some(Side::Middle));
+        builder.act(controls::MIRROR);
+        lay(&mut builder, &keys, "boost");
+        assert_eq!(builder.track().parts[1].pad, Side::Left);
+        // A piece without a pad knows nothing of it.
+        lay(&mut builder, &keys, "straight");
+        assert_eq!(builder.track().parts[2].pad, Side::Middle);
+        assert_eq!(builder.pad(), None);
+        builder.chosen = vec![1];
+        builder.act(controls::MIRROR);
+        assert_eq!(builder.track().parts[1].pad, Side::Right);
     }
 
     #[test]

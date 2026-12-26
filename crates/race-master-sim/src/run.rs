@@ -4,7 +4,7 @@
 //! checkpoint has to be passed, in order. Going back to the last one costs only the time it takes.
 //! A run is its track and the [`Controls`] of every tick, and goes the same way each time.
 
-use crate::car::{Car, Controls, Motion, build};
+use crate::car::{Car, Controls, Motion, Pad, build};
 use crate::ground::{Road, build as lay};
 use crate::hash::Hasher;
 use crate::math::{Quaternion, Vector, facing};
@@ -32,6 +32,8 @@ pub enum Event {
     /// Came down after this many seconds in the air.
     Landed(f32),
     Boost,
+    /// Left a pad that did not push, and why it did not.
+    Missed(Pad),
 }
 
 /// Where a car goes back to.
@@ -57,6 +59,8 @@ pub struct Run {
     farthest: f32,
     back: Back,
     airborne: f32,
+    /// The best the car made of the pad it is on.
+    pad: Pad,
     /// Whether it began at the start line; only then its time counts.
     whole: bool,
 }
@@ -107,6 +111,7 @@ impl Run {
             farthest: 0.0,
             back: Back { frame, speed },
             airborne: 0.0,
+            pad: Pad::None,
             whole: false,
         };
         // Down on its springs.
@@ -151,6 +156,21 @@ impl Run {
     /// If the physics does not take the car.
     pub fn put(&mut self, along: f32, speed: f32) {
         let frame = self.course.at(along);
+        self.started = true;
+        self.set(Back { frame, speed });
+    }
+
+    /// Puts the car down `off` metres to the right of the road's middle at `along`, rolling at `speed`
+    /// `askew` radians to the right of the way the road goes, for tests.
+    ///
+    /// # Panics
+    ///
+    /// If the physics does not take the car.
+    pub fn put_beside(&mut self, along: f32, off: f32, askew: f32, speed: f32) {
+        let mut frame = self.course.at(along);
+        let (ahead, right) = (frame.ahead, frame.right());
+        frame.at += right * off;
+        frame.ahead = ahead * libm::cosf(askew) + right * libm::sinf(askew);
         self.started = true;
         self.set(Back { frame, speed });
     }
@@ -200,6 +220,13 @@ impl Run {
         let mut hit = 0.0f32;
         for _ in 0..STEPS {
             hit = hit.max(self.step(controls));
+            self.pad = self.pad.max(self.car.pad);
+        }
+        if self.car.pad == Pad::None {
+            match std::mem::take(&mut self.pad) {
+                Pad::None | Pad::Caught => {}
+                missed => events.push(Event::Missed(missed)),
+            }
         }
         if hit > 1.0 {
             events.push(Event::Hit(hit));

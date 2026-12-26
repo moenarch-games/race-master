@@ -6,6 +6,7 @@
 //! pitch while it plays (game-audio#28).
 
 use game_audio::{AudioSettings, CueEvent, Director, DirectorConfig, SoundManifest};
+use race_master_sim::car::Pad;
 use race_master_sim::run::Event;
 use render_engine::glam::Vec3;
 use serde_json::{Value, json};
@@ -168,7 +169,9 @@ impl Sounds {
             Event::Hit(blow) if blow > 2.0 => &["hit"],
             Event::Landed(_) => &["land"],
             Event::Boost => &["pad"],
-            Event::Hit(_) => &[],
+            // Only half beside it may have been meant.
+            Event::Missed(Pad::Askew) => &["miss"],
+            Event::Hit(_) | Event::Missed(_) => &[],
         };
         for kind in kinds {
             self.cue(kind, now_ms);

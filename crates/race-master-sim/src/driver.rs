@@ -25,8 +25,8 @@ pub struct Skill {
     pub width: f32,
     /// Fastest they dare (m/s).
     pub most: f32,
-    /// Whether they leave their way for a pad at the side, or keep the wheels down over a crest for
-    /// one behind it, where that is worth it.
+    /// Whether they leave their way for a pad at the side where that is worth it, and one in the
+    /// middle alone where it is not.
     pub brave: bool,
 }
 
@@ -37,8 +37,6 @@ pub enum Aim {
     Pass,
     /// Goes over it, straight.
     Take,
-    /// The same, and slowly enough over what lies before it to stay on the road.
-    Down,
 }
 
 /// From the slowest to the fastest: the ghosts and the medals.
@@ -86,8 +84,6 @@ pub struct Place {
     mu: f32,
     /// On a pad that the line crosses as it wants to be crossed, or just off one.
     pushed: bool,
-    /// The car has to stay on the road here, for the pad that comes.
-    stays: bool,
 }
 
 /// See the module.
@@ -119,17 +115,16 @@ impl Line {
             return best;
         }
         for i in 0..pads.len() {
-            for aim in [Aim::Take, Aim::Down, Aim::Pass] {
-                let before = std::mem::replace(&mut aims[i], aim);
-                if aim == before {
-                    continue;
-                }
-                let line = Self::varied(course, &|_| *skill, &aims, speed);
-                if line.too_slow().is_none() && line.time() + WORTH < best.time() {
-                    best = line;
-                } else {
-                    aims[i] = before;
-                }
+            let before = aims[i];
+            aims[i] = match before {
+                Aim::Take => Aim::Pass,
+                Aim::Pass => Aim::Take,
+            };
+            let line = Self::varied(course, &|_| *skill, &aims, speed);
+            if line.too_slow().is_none() && line.time() + WORTH < best.time() {
+                best = line;
+            } else {
+                aims[i] = before;
             }
         }
         best
@@ -186,10 +181,6 @@ impl Line {
             if let Some(((pad, _), _)) = near {
                 sides = [pad.middle - ON_PAD, pad.middle + ON_PAD];
             }
-            // How far back a crest can throw a car over the pad.
-            let stays = pads.iter().zip(aims).any(|((pad, _), aim)| {
-                *aim == Aim::Down && (pad.from - 160.0..pad.from).contains(&along)
-            });
             room.push(sides);
             places.push(Place {
                 at: frame.at,
@@ -202,15 +193,14 @@ impl Line {
                 least: 0.0,
                 expected: 0.0,
                 paved: piece.paved(inside),
-                // On loose ground and ice everybody leaves a little more.
+                // On loose ground everybody leaves a little more, and on ice more still.
                 mu: part.surface.grip().mu
-                    * if part.surface != Surface::Tarmac {
-                        0.8
-                    } else {
-                        1.0
+                    * match part.surface {
+                        Surface::Tarmac => 1.0,
+                        Surface::Dirt => 0.8,
+                        Surface::Ice => 0.7,
                     },
                 pushed: false,
-                stays,
             });
         }
         let mut line = Self {
@@ -331,8 +321,8 @@ impl Line {
                 let holds = aside(v) <= skill.grip * place.mu * press(v);
                 // Harder than this the car sits down on its belly.
                 let holds = holds && press(v) < 240.0;
-                let flies = press(v) <= 0.5 && !place.stays;
-                if holds && press(v) > 0.5 || flies && self.lands(i, v).is_some() {
+                let flies = press(v) <= 0.5;
+                if holds && !flies || flies && self.lands(i, v).is_some() {
                     break;
                 }
                 v *= 0.97;

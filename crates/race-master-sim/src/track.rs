@@ -1069,6 +1069,17 @@ mod tests {
             Ok(furnished.clone())
         );
         assert_eq!(furnished.fingerprint(), track.fingerprint());
+        // So are ice, rails on it, and where a pad lies; and they make it another road.
+        let mut icy = track.clone();
+        icy.parts[2].surface = Surface::Ice;
+        icy.parts[2].rails = true;
+        for pad in [Side::Left, Side::Right] {
+            let mut builder = Builder::new(6).with("start");
+            builder.pad = pad;
+            icy.parts.push(builder.with("boost").track.parts[1]);
+        }
+        assert_eq!(Track::from_text(&icy.to_text()), Ok(icy.clone()));
+        assert_ne!(icy.fingerprint(), track.fingerprint());
         let mut damaged = text.into_bytes();
         damaged[9] = if damaged[9] == b'0' { b'1' } else { b'0' };
         let damaged = String::from_utf8(damaged).expect("letters");
@@ -1084,6 +1095,8 @@ mod tests {
             Track::from_text(&text)
         };
         assert_eq!(sealed_text(vec![PIECES.len() as u8]), Err(Unread::Newer));
+        // Dirt and ice at once.
+        assert_eq!(sealed_text(vec![3 | 128, 1 | 1 << 5]), Err(Unread::Newer));
         assert_eq!(sealed_text(vec![3; MOST_PIECES + 1]), Err(Unread::TooLarge));
         let long = format!("t1{}", "0".repeat(LONGEST_TEXT));
         assert_eq!(Track::from_text(&long), Err(Unread::TooLarge));
@@ -1101,6 +1114,15 @@ mod tests {
         assert_eq!(shuffled.fingerprint(), track.fingerprint());
         shuffled.parts[2].rails ^= true;
         assert_ne!(shuffled.fingerprint(), track.fingerprint());
+    }
+
+    #[test]
+    fn ice_and_a_pad_at_the_side_need_a_piece_that_has_them() {
+        let mut track = sample();
+        track.parts[0].surface = Surface::Ice;
+        track.parts[2].pad = Side::Left;
+        let faults = track.check().unwrap_err();
+        assert_eq!(faults, [Fault::NoSuchKind(0), Fault::NoSuchKind(2)]);
     }
 
     #[test]

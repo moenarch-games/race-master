@@ -2,7 +2,7 @@
 //! cars. It only reads the simulation.
 
 use crate::kit::{self, BANKS, HEADS, Kit, Model, Part, ROCKS};
-use crate::models::{self, ORANGE, SKY, TEAL, vec3};
+use crate::models::{self, ICE, ORANGE, SKY, TEAL, vec3};
 use crate::pictures::Sheet;
 use crate::shape::Dice;
 use crate::texture;
@@ -121,6 +121,8 @@ struct Standing {
     model: Rc<Model>,
     part: usize,
     of: Of,
+    /// The colour it has while nothing else colours it.
+    own: Vec3,
     /// The middle of what the model fills, and how much larger it is than made.
     middle: Vec3,
     scale: f32,
@@ -147,6 +149,7 @@ impl Layer {
             let key = key(&thing.model, thing.part, &thing.base);
             if let Some(mut standing) = old.get_mut(&key).and_then(Vec::pop) {
                 standing.of = thing.of;
+                standing.own = thing.base.appearance.tint;
                 standing.wear(thing.base.appearance);
                 self.0.push(standing);
             } else {
@@ -267,6 +270,7 @@ impl Standing {
             model: thing.model,
             part: thing.part,
             of: thing.of,
+            own: thing.base.appearance.tint,
             level: ANEW,
         }
     }
@@ -487,18 +491,30 @@ impl Stage {
 
     fn road(&self, things: &mut Vec<Thing>, placed: &Placed, of: Of) {
         let model = self.kit.get(&format!("track.{}", placed.piece().id));
-        let dirt = placed.surface == Surface::Dirt;
         let place = standing_at(placed);
+        // Pads lie in the middle of the kit's road.
+        let aside = placed.pads().next().map_or(0.0, |pad| pad.middle);
         for (i, part) in model.parts.iter().enumerate() {
             let there = match part.name.as_str() {
-                "road" => !dirt,
-                "dirt" => dirt,
+                "road" => placed.surface != Surface::Dirt,
+                "dirt" => placed.surface == Surface::Dirt,
                 "rail" => placed.rails,
                 _ => true,
             };
-            if there {
-                things.push(self.thing(&model, i, place, of));
+            if !there {
+                continue;
             }
+            let place = if part.name.starts_with("pad") {
+                place * Mat4::from_translation(Vec3::X * aside)
+            } else {
+                place
+            };
+            let mut thing = self.thing(&model, i, place, of);
+            if part.name == "road" && placed.surface == Surface::Ice {
+                // The kit has no ice: its tarmac, bright and blue.
+                thing.base.appearance.tint = ICE;
+            }
+            things.push(thing);
         }
     }
 
@@ -726,7 +742,7 @@ impl Stage {
         let see_through = |things: &mut [Thing], tint: Vec3| {
             for thing in things {
                 thing.base.shadow = ShadowCasting::NONE;
-                thing.base.appearance.tint = tint;
+                thing.base.appearance.tint *= tint;
                 thing.base.appearance.fade = 0.62;
             }
         };
@@ -757,7 +773,7 @@ impl Stage {
     pub fn paint(&mut self, part: impl Fn(usize) -> Vec3, prop: impl Fn(usize) -> Vec3) {
         for standing in &mut self.track.0 {
             match standing.of {
-                Of::Part(i) => standing.tint(part(i)),
+                Of::Part(i) => standing.tint(standing.own * part(i)),
                 Of::Prop(i) => standing.tint(prop(i)),
                 _ => {}
             }
