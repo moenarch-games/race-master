@@ -25,6 +25,8 @@ pub struct App {
     options: Options,
     pointer: Vec2,
     last: Option<Instant>,
+    #[cfg(target_arch = "wasm32")]
+    parked: bool,
 }
 
 #[allow(clippy::cast_possible_truncation)]
@@ -41,6 +43,8 @@ impl App {
             options,
             pointer: Vec2::ZERO,
             last: None,
+            #[cfg(target_arch = "wasm32")]
+            parked: false,
         }
     }
 
@@ -49,7 +53,8 @@ impl App {
             return;
         };
         let size = window.inner_size();
-        if (size.width, size.height) != gpu.size() {
+        let resized = (size.width, size.height) != gpu.size();
+        if resized {
             gpu.resize(size.width, size.height);
         }
         #[allow(clippy::cast_possible_truncation)]
@@ -59,6 +64,17 @@ impl App {
             .last
             .replace(now)
             .map_or(0.0, |last| (now - last).as_secs_f32().min(game.catch_up()));
+        #[cfg(target_arch = "wasm32")]
+        let seconds = {
+            let waiting = crate::web::waiting();
+            // Keep the last picture while the host pairs phones or pauses both views.
+            if waiting && self.parked && !resized {
+                window.request_redraw();
+                return;
+            }
+            self.parked = waiting && game.is_ready();
+            if waiting { 0.0 } else { seconds }
+        };
         game.play(gpu, seconds);
         if let Err(error) = game.draw(gpu) {
             crate::fail(&error);
@@ -134,7 +150,12 @@ impl ApplicationHandler<GpuReady> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, gpu: GpuReady) {
         let ready = gpu.and_then(|(mut gpu, kit)| {
             let sounds = Some(Sounds::new());
-            let game = Game::new(&mut gpu, self.options.clone(), sounds, true, &kit)?;
+            // Paired views use the default bindings and never share solo records or profiles.
+            #[cfg(target_arch = "wasm32")]
+            let keep = crate::web::query("seat").is_none();
+            #[cfg(not(target_arch = "wasm32"))]
+            let keep = true;
+            let game = Game::new(&mut gpu, self.options.clone(), sounds, keep, &kit)?;
             Ok((gpu, game))
         });
         match ready {

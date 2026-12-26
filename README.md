@@ -29,6 +29,14 @@ key puts you on it with the car, finished or not. A link carries the whole track
 
 ![A whole track from above](docs/pictures/overview.jpg)
 
+## Split screen in the browser
+
+Choose **Split screen** in solo play. Race on the same series track or generated seed. Each player drives their own run and can switch camera, return to a checkpoint or retry. The faster finished time wins. Cars do not collide and split runs leave solo records alone. Custom editor tracks are outside this mode.
+
+Choose **Pair phone** above a view and scan its QR code on the same Wi-Fi. Repeat for the other player or choose **Keys** for keyboard controls. Choose **Start together** when both views are ready. **Pause both** and **Restart both** act on the pair. If a phone disconnects, pair a fresh code or use the keyboard and resume.
+
+The web build uses Node 24 and the [pinned browser controller](https://github.com/moritzbrantner/multiplayer-setup-service/blob/600dc86f8ccf79793ef3977848481134e52592e8/docs/adr/phone-controllers.md). Phone pairing needs signaling and a direct WebRTC connection. Keyboard play works without a signaling service. Both 3D views render on the computer.
+
 ## How to play
 
 | | Keyboard | Gamepad |

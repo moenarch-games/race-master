@@ -66,11 +66,34 @@
       body[data-ready]:not([data-failed]) #note {
         display: none;
       }
+      #split {
+        position: fixed;
+        z-index: 2;
+        top: clamp(48px, 8vh, 80px);
+        right: 1.5%;
+        padding: .3rem .85rem;
+        color: inherit;
+        background: #101721ed;
+        border: 1px solid currentColor;
+        border-radius: .5rem;
+        text-decoration: none;
+      }
+      #split:focus-visible { outline: 3px solid white; }
     </style>
   </head>
   <body>
     <p id="note" role="status">To the start line…</p>
     <noscript>Race Master needs JavaScript and WebAssembly.</noscript>
+    <a hidden id="split" href="./split.html">Split screen</a>
+    <script>
+      const split = document.getElementById("split");
+      if (window === window.top) {
+        split.hidden = false;
+        split.addEventListener("click", () => { split.search = location.search; });
+      } else if (new URLSearchParams(location.search).has("seat")) {
+        window.splitWaiting = true;
+      }
+    </script>
     <script type="module">
       import init from "./race_master_client.js";
       addEventListener("contextmenu", (event) => event.preventDefault());

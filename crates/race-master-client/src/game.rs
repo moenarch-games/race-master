@@ -270,7 +270,7 @@ impl Game {
             settings: Settings::open(kept),
             records: Records::open(kept),
             sounds,
-            hud: Hud::default(),
+            hud: Hud::for_display(),
             stage: Stage::new(&mut gpu.world, kit)?,
             effects: Effects::new(&mut gpu.world),
             camera,
@@ -396,7 +396,6 @@ impl Game {
         self.options.catch_up.unwrap_or(0.1)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn is_ready(&self) -> bool {
         self.preparing.is_none()
     }
