@@ -9,6 +9,7 @@ written anew.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | tarmac | 298.99 | 2.07 | 5.94 | 66.49 | 18.63 | 55.64 | 84.17 | 0.11 | 4.66 | 0.00 |
 | dirt | 294.82 | 2.13 | 6.09 | 79.89 | 31.60 | 96.45 | 142.39 | 0.10 | 18.18 | 0.37 |
+| ice | 301.07 | 2.60 | 6.40 | 119.57 | 48.51 | 148.14 | 239.11 | 0.10 | 19.05 | 0.48 |
 | may differ by | 5 | 0.1 | 0.2 | 4 | 2 | 4 | 8 | 0.04 | 5 | 0.2 |
 
 - **Bend**: the radius that a held steering key gives at that speed (km/h).
@@ -16,7 +17,8 @@ written anew.
 - **Slide**: the steepest slide after a dab of the brake in a bend at 140 km/h. **Caught in**: from letting
   go of the key until the car is straight again.
 
-Beyond level road, a boost pad adds 24 m/s² while the car is on it and for 0.35 s after. Air pushes the car
+Beyond level road, a boost pad adds 24 m/s² while the car is on it and for 0.35 s after. It takes a car with
+both wheels of an axle on it that points and goes along the road to within 8°, and leaves any other alone. Air pushes the car
 onto whatever it drives on, by the square of its speed, so that a loop or a wall holds it once it is
 fast enough.
 

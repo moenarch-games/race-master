@@ -21,7 +21,7 @@ use crate::settings::{Setting, Settings};
 use crate::shelf::{self, Shelf};
 use crate::stage::{Coast, Coat, SUN, Shown, Stage};
 use crate::store::{self, Kept};
-use race_master_sim::car::Controls as Pedals;
+use race_master_sim::car::{Controls as Pedals, Pad};
 use race_master_sim::driver::{Driver, SKILLS};
 use race_master_sim::generate::{LEVELS, TrackId};
 use race_master_sim::medals::{Medals, Reference};
@@ -920,6 +920,8 @@ impl Game {
                 self.split = Some((split, SPLIT));
             }
             Event::Finished(ticks) => self.finish(ticks),
+            Event::Missed(Pad::Askew) => self.say("Too slanted for the pad"),
+            Event::Missed(Pad::Beside) => self.say("Only half on the pad"),
             Event::Missing(1) => self.say("One checkpoint is missing"),
             Event::Missing(count) => self.say(format!("{count} checkpoints are missing")),
             Event::PutBack => {
@@ -996,6 +998,11 @@ impl Game {
                     let color = Vec3::new(0.50, 0.34, 0.20);
                     let way = velocity * 0.25 + normal * 1.6;
                     self.effects.puff(at + normal * 0.2, way, 0.55, 0.9, color);
+                }
+                Surface::Ice if wheel.scrub > 2.0 => {
+                    let way = velocity * 0.3 + normal * 1.2;
+                    let color = Vec3::new(0.80, 0.90, 0.95);
+                    self.effects.puff(at + normal * 0.2, way, 0.4, 0.6, color);
                 }
                 Surface::Tarmac if wheel.slip > 1.3 && wheel.scrub > 5.0 => {
                     let way = velocity * 0.2 + normal;
@@ -1133,7 +1140,7 @@ impl Game {
             Hum {
                 speed,
                 throttle: car.throttle,
-                skid: scrub(Surface::Tarmac),
+                skid: scrub(Surface::Tarmac).max(0.4 * scrub(Surface::Ice)),
                 gravel: if on_dirt {
                     speed.min(3.0) + scrub(Surface::Dirt)
                 } else {

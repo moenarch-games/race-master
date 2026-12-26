@@ -7,7 +7,7 @@ use crate::controls::{self, Controls};
 use crate::models::{ORANGE, TEAL, vec3};
 use crate::palette::{self, title};
 use crate::stage::Overlay;
-use race_master_sim::driver::{Line, SKILLS};
+use race_master_sim::driver::{Aim, Line, SKILLS};
 use race_master_sim::edit::{
     Draft, Edit, No, carried, closed, fitting, inserted, mirrored, swapped,
 };
@@ -18,7 +18,7 @@ use race_master_sim::run::Run;
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{
     Course, Fault, HIGHEST, LOWEST, MOST_PIECES, Miss, PROP_STEP, PROPS, Placed, Prop, ROLL_IN,
-    Spot, Track,
+    Side, Spot, Track,
 };
 use render_engine::glam::{Mat4, Vec2, Vec3};
 use std::collections::BTreeSet;
@@ -116,6 +116,8 @@ pub struct Builder {
     pub hand: Hand,
     surface: Surface,
     rails: bool,
+    /// Where the pads of what is laid lie.
+    pad: Side,
     /// Left versions of the pieces that have two.
     left: bool,
     /// For what is laid apart from the road.
@@ -223,6 +225,7 @@ impl Builder {
             hand: Hand::Piece(palette::GROUPS[0].pieces[0]),
             surface: Surface::Tarmac,
             rails: true,
+            pad: Side::Middle,
             left: false,
             turn: 0,
             level: 6,
@@ -270,6 +273,7 @@ impl Builder {
             },
             surface: Surface::Tarmac,
             rails: true,
+            pad: Side::Middle,
         };
         Track {
             parts: vec![part],
@@ -624,7 +628,9 @@ impl Builder {
             // At the end of a road only the way it goes on can be chosen.
             Hand::Piece(piece) if joined => {
                 let left = PIECES[usize::from(piece)].id.ends_with("-l");
-                if left != (by == 3) || mirrored(piece).is_none() {
+                if !PIECES[usize::from(piece)].pads.is_empty() {
+                    self.pad = shifted(self.pad, by == 1);
+                } else if left != (by == 3) || mirrored(piece).is_none() {
                     self.mirror();
                 }
             }
@@ -642,6 +648,23 @@ impl Builder {
             (None, Hand::Piece(piece)) => *piece,
             _ => return,
         };
+        if !PIECES[usize::from(piece)].pads.is_empty() {
+            // Its pad goes from the middle to the left and the right.
+            let next = |pad| match pad {
+                Side::Middle => Side::Left,
+                Side::Left => Side::Right,
+                Side::Right => Side::Middle,
+            };
+            match one {
+                Some(one) => {
+                    let part = self.track().parts[one];
+                    let pad = next(part.pad);
+                    self.change(vec![Placed { pad, ..part }]);
+                }
+                None => self.pad = next(self.pad),
+            }
+            return;
+        }
         let Some(other) = mirrored(piece) else {
             self.say("This piece has no left and right");
             return;
@@ -664,17 +687,18 @@ impl Builder {
 
     fn surface(&mut self) {
         let other = |surface| match surface {
-            Surface::Dirt => Surface::Tarmac,
             Surface::Tarmac => Surface::Dirt,
+            Surface::Dirt => Surface::Ice,
+            Surface::Ice => Surface::Tarmac,
         };
         let parts = self.chosen_parts();
         let Some(first) = parts.first() else {
             self.surface = other(self.surface);
             return;
         };
-        let dirt = |part: &&Placed| part.surface == Surface::Dirt;
-        let surface = other(parts.iter().find(dirt).unwrap_or(first).surface);
-        if surface == Surface::Dirt && !parts.iter().any(|part| part.piece().dirt) {
+        let loose = |part: &&Placed| part.surface != Surface::Tarmac;
+        let surface = other(parts.iter().find(loose).unwrap_or(first).surface);
+        if surface != Surface::Tarmac && !parts.iter().any(|part| part.piece().dirt) {
             self.say("This piece is made of tarmac only");
         }
         self.change(parts.iter().map(|&p| Placed { surface, ..p }).collect());
@@ -935,6 +959,7 @@ impl Builder {
                     at: Spot::default(),
                     surface: self.surface,
                     rails: self.rails,
+                    pad: self.pad,
                 }],
             ),
             Hand::Parts { take, parts } => (take.clone(), parts.clone()),
@@ -1192,6 +1217,22 @@ impl Builder {
             }
         }
         if let (Some(trial), Some(course)) = (&self.trial, &self.course) {
+            // Whether a pad is worth the way to it decides whether it asks for anything.
+            if trial.done() {
+                for ((pad, side), aim) in course.pads().iter().zip(&trial.aims) {
+                    let text = match (side, aim) {
+                        (Side::Middle, Aim::Take) => continue,
+                        (Side::Middle, Aim::Pass) => "Gold is faster without this pad",
+                        (_, Aim::Take) => "Gold goes for this pad",
+                        (_, Aim::Pass) => "Not worth it: Gold leaves this pad",
+                    };
+                    notes.push(Note {
+                        at: vec3(course.at(pad.from).at) + Vec3::Y * 6.0,
+                        text: text.to_owned(),
+                        kind: Kind::Plain,
+                    });
+                }
+            }
             for (skill, run) in trial.drivers.iter().enumerate() {
                 if let Err(trouble) = run {
                     let at = vec3(course.at(trouble.along().min(course.length)).at);
@@ -1412,21 +1453,41 @@ impl Builder {
         }
     }
 
-    /// How the hand and the tools are set: dirt, rails, left.
-    pub fn set(&self) -> (bool, bool, bool) {
+    /// How the hand and the tools are set: the surface, rails, left.
+    pub fn set(&self) -> (Surface, bool, bool) {
         let one = self.chosen.first().map(|&i| self.track().parts[i]);
-        one.map_or(
-            (self.surface == Surface::Dirt, self.rails, self.left),
-            |part| {
-                let left = part.piece().id.ends_with("-l");
-                (part.surface == Surface::Dirt, part.rails, left)
-            },
-        )
+        one.map_or((self.surface, self.rails, self.left), |part| {
+            let left = part.piece().id.ends_with("-l");
+            (part.surface, part.rails, left)
+        })
+    }
+
+    /// Where the pads of the chosen piece or of the one in the hand lie, if it has any.
+    pub fn pad(&self) -> Option<Side> {
+        let (piece, pad) = match (&self.chosen[..], &self.hand) {
+            (&[one, ..], _) => {
+                let part = self.track().parts[one];
+                (part.piece, part.pad)
+            }
+            ([], &Hand::Piece(piece)) => (piece, self.pad),
+            _ => return None,
+        };
+        let has = !PIECES[usize::from(piece)].pads.is_empty();
+        has.then_some(pad)
     }
 
     #[cfg(test)]
     fn has_end(&self) -> bool {
         self.end.is_some()
+    }
+}
+
+/// A pad one place further to the right or left.
+fn shifted(pad: Side, right: bool) -> Side {
+    match (pad, right) {
+        (Side::Left, true) | (Side::Right, false) => Side::Middle,
+        (_, true) => Side::Right,
+        (_, false) => Side::Left,
     }
 }
 
@@ -1583,6 +1644,23 @@ mod tests {
             builder.act(controls::UNDO);
         }
         assert_eq!(builder.track(), &Builder::fresh());
+    }
+
+    #[test]
+    fn a_pad_is_laid_at_a_side_and_moved_across() {
+        let (mut builder, keys) = new();
+        builder.take_piece(number("boost"));
+        assert_eq!(builder.pad(), Some(Side::Middle));
+        builder.act(controls::MIRROR);
+        lay(&mut builder, &keys, "boost");
+        assert_eq!(builder.track().parts[1].pad, Side::Left);
+        // A piece without a pad knows nothing of it.
+        lay(&mut builder, &keys, "straight");
+        assert_eq!(builder.track().parts[2].pad, Side::Middle);
+        assert_eq!(builder.pad(), None);
+        builder.chosen = vec![1];
+        builder.act(controls::MIRROR);
+        assert_eq!(builder.track().parts[1].pad, Side::Right);
     }
 
     #[test]

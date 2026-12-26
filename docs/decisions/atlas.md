@@ -37,8 +37,22 @@ are listed as open.
   *Recommended:* now that people build, by what they miss. The editor's maker missed half loops, a bend that
   climbs, a piece that forks a road's height by one level (all climbs are two or more), and a join from
   wall to wall.
-- **Which surfaces?** Now: tarmac and dirt. *Recommended:* ice next, it asks for other driving than both;
-  no surface that only slows down.
+- **Which surfaces?** Now: tarmac, dirt and ice. Ice has the grip of neither and rolls as freely as tarmac, so
+  that one brakes and turns in before it; wherever a piece exists in dirt it exists in ice, and never in loops
+  or walls. The generator lays it from the third level on, a piece or two at a time, where one would brake or
+  has to turn. It looks like the tarmac in a light blue until the kit has a road for it. *Recommended:* keep
+  the three, and drive an ice bend by hand before its grip is called right; no surface that only slows down.
+- **What does a pad ask for?** Now: it pushes only a car that has both wheels of an axle on it and goes and
+  points along the road to within 8°; any other gets nothing and is told why. It can lie at the left or right
+  edge as well as in the middle. *Recommended:* keep all or nothing, it can be learned from one miss; widen
+  the angle first if people find it mean.
+- **Two roads between two checkpoints?** Now: none. A choice of ways is a choice across the road's width: for
+  a pad, or past it. A fork needs a new shape, and a track is one road everywhere in the game. *Recommended:*
+  not before somebody who builds asks for it; then a piece that parts and one that joins, together.
+- **What does a higher level bring?** Now: something to do, and only a little length. First pads beside the
+  way, then dirt, crests and pads before a bend, then jumps, ice and pads on alternating sides, then walls
+  and leaps that end in a bend, at last loops. Every track has at least two of the figures its level brings.
+  *Recommended:* keep, and say after driving which level feels like the one before.
 - **Generated or made by hand?** Now: both. Ten standing tracks picked from generated ones, any seed, and
   what players build. *Recommended:* once good tracks were sent around for a while, replace some of the ten
   by built ones.
@@ -98,8 +112,10 @@ are listed as open.
 - **What makes a run count, and what does going back cost?** Now: every checkpoint in order; back at a
   checkpoint the car has the speed it passed it with, and only the lost time counts. In the sea it goes
   back by itself. *Recommended:* keep.
-- **What are the medals?** Now: the times of three machine drivers. *Recommended:* watch how often gold is
-  reached and move the drivers' daring, never single times.
+- **What are the medals?** Now: the times of three machine drivers. Only the gold one leaves its way for pads
+  where that pays, and no track is given out on which it does not. So bronze is careful driving, silver clean
+  driving, and gold takes the braver line too. *Recommended:* watch how often gold is reached and move the
+  drivers' daring, never single times.
 
 ### Later
 

@@ -3,22 +3,25 @@
 //! The generator lays figures (a sweep of bends, a climb, a loop with its run-up, a jump) one after
 //! the other on the grid, never through each other. Then the machine driver drives what it made, in
 //! the real simulation, as every one of its three skills. Where a driver falls or is too slow, the
-//! track is cut back to before that place and grows on in another way. Only a track that all three
-//! have finished is given out, together with their runs: the ghosts and the medal times.
+//! track is cut back to before that place and grows on in another way. So is one on which the fastest
+//! driver gains nothing by leaving its way for a pad. Only a track that all three have finished is
+//! given out, together with their runs: the ghosts and the medal times.
 //!
 //! It works in small steps, so that a client can let it work beside the picture.
 
-use crate::driver::{Line, SKILLS};
+use crate::driver::{Driver, Line, SKILLS, Skill};
 use crate::hash::Chance;
 use crate::piece::{Join, PIECES, Piece};
 use crate::replay::{Attempt, Recording, Trouble};
 use crate::run::Run;
 use crate::surface::Surface;
-use crate::track::{Builder, Course, FARTHEST, HIGHEST, LOWEST, MOST_PIECES, Placed, Site, Track};
+use crate::track::{
+    Builder, Course, FARTHEST, HIGHEST, LOWEST, MOST_PIECES, Placed, Side, Site, Track,
+};
 use std::sync::Arc;
 
 /// Raised by every change that makes another track of the same seed.
-pub const GENERATOR: u16 = 1;
+pub const GENERATOR: u16 = 2;
 /// From gentle bends to everything at once.
 pub const LEVELS: u8 = 5;
 /// After this many cuts the seed is given up.
@@ -55,16 +58,17 @@ pub enum Cut {
     Stuck,
     /// The slowest driver is faster than a better one.
     Order,
-    /// Shorter or longer than its level asks for.
-    Length,
+    /// It lacks what its level is about, or nothing on it rewards the fastest driver for being
+    /// braver than the others.
+    Tame,
 }
 
 /// How often what was cut, for the sweep's report.
 pub type Cuts = Vec<(Cut, String)>;
 
 /// A figure: what it is called, from which level on it comes, how often, and its pieces. `*` before
-/// a piece leaves it out half of the time; `<` stands for the side the figure turns to and `>` for
-/// the other.
+/// a piece leaves it out half of the time, `=` makes it of ice; `<` stands for the side the figure
+/// turns to, `>` for the other and `?` for either. A `boost` with a side has its pad there.
 struct Figure {
     id: &'static str,
     level: u8,
@@ -78,6 +82,20 @@ const FIGURES: &[Figure] = &[
         0,
         [2.0, 1.5, 1.0, 1.0, 0.6],
         &["straight-2", "*straight"],
+    ),
+    // A pad beside the way, nothing else to do.
+    figure(
+        "offer",
+        0,
+        [2.0, 1.5, 1.0, 1.0, 0.6],
+        &["straight", "boost?", "straight-2"],
+    ),
+    // A pad where the bend does not lead by itself: whoever wants it turns in later.
+    figure(
+        "late",
+        0,
+        [2.5, 2.0, 1.5, 1.5, 1.5],
+        &["bend-3<", "boost<", "straight-2"],
     ),
     figure(
         "sweep",
@@ -144,6 +162,53 @@ const FIGURES: &[Figure] = &[
         1,
         [0.0, 2.0, 1.5, 1.0, 1.0],
         &["dip", "*hump", "straight"],
+    ),
+    // A pad that throws the car at a bend.
+    figure(
+        "early",
+        1,
+        [0.0, 2.0, 1.5, 1.5, 1.5],
+        &["straight", "boost?", "straight", "bend-3<"],
+    ),
+    // Two pads on either side: the first makes the second harder.
+    figure(
+        "slalom",
+        2,
+        [0.0, 0.0, 2.0, 1.5, 1.5],
+        &["boost<", "straight", "boost>", "straight-2"],
+    ),
+    // Come down where the pad is.
+    figure(
+        "landing",
+        2,
+        [0.0, 0.0, 2.0, 1.5, 1.5],
+        &["straight-2", "jump-1", "boost?", "straight"],
+    ),
+    // A leap that ends in a bend: the pad before it makes it longer.
+    figure(
+        "leap",
+        3,
+        [0.0, 0.0, 0.0, 2.0, 2.0],
+        &["straight", "boost?", "jump-1", "bend-4<"],
+    ),
+    // Ice where one would brake, and ice where one has to turn.
+    figure(
+        "slide",
+        2,
+        [0.0, 0.0, 2.5, 2.0, 1.5],
+        &["straight-2", "=straight-2", "bend-2<", "straight"],
+    ),
+    figure(
+        "ice bend",
+        2,
+        [0.0, 0.0, 2.5, 2.0, 1.5],
+        &["straight-2", "=bend-4<", "straight"],
+    ),
+    figure(
+        "ice bank",
+        3,
+        [0.0, 0.0, 0.0, 2.0, 2.0],
+        &["straight", "=bank-3<", "*=ess<", "straight"],
     ),
     figure(
         "waves",
@@ -215,8 +280,22 @@ const FIGURES: &[Figure] = &[
     figure(
         "loop",
         4,
-        [0.0, 0.0, 0.0, 0.0, 4.5],
+        [0.0, 0.0, 0.0, 0.0, 3.0],
         &["straight", "boost", "straight-2", "loop<", "straight"],
+    ),
+    // Out of a loop to a pad beside the way.
+    figure(
+        "loop and pad",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 1.5],
+        &["boost", "straight-2", "loop<", "boost?", "straight"],
+    ),
+    // A leap that ends on ice.
+    figure(
+        "ice leap",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        &["straight", "jump-1", "=bend-4<", "straight"],
     ),
     figure(
         "loop to wall",
@@ -241,19 +320,33 @@ const fn figure(
 }
 
 /// How long a track of each level is at least and at most (metres), and the metres from one
-/// checkpoint to the next.
+/// checkpoint to the next. A higher level asks for more, it does not only last longer.
 const LENGTHS: [[f32; 2]; LEVELS as usize] = [
     [1300.0, 1700.0],
-    [1600.0, 2100.0],
-    [1900.0, 2500.0],
-    [2200.0, 3000.0],
-    [2500.0, 3500.0],
+    [1400.0, 1800.0],
+    [1500.0, 1950.0],
+    [1650.0, 2150.0],
+    [1800.0, 2350.0],
 ];
+/// The seconds that the fastest driver has to win at least by going for pads that the others leave, as
+/// it plans. Then it has to win some of them when both ways are driven ([`PROVED`], in ticks).
+const BRAVERY: [f32; LEVELS as usize] = [0.2, 0.3, 0.4, 0.5, 0.6];
 const GATES: f32 = 380.0;
+const PROVED: u32 = 15;
+/// How often a short straight that no pad is near gets one at its side.
+const OFFERS: [f32; LEVELS as usize] = [0.3, 0.35, 0.45, 0.5, 0.6];
+/// How many different figures that its level brings a track has at least.
+const NEW: usize = 2;
 /// The finish and the straight before it.
 const RUN_OUT: f32 = 260.0;
 /// A track stays within this many half cells of its start.
 const REACH: i32 = 36;
+
+/// The fastest driver if it left its way for nothing.
+const MEEK: Skill = Skill {
+    brave: false,
+    ..SKILLS[SKILLS.len() - 1]
+};
 
 /// See the module.
 #[derive(Clone, Debug)]
@@ -269,6 +362,8 @@ pub struct Generator {
     reach: i32,
     stage: Stage,
     runs: Vec<Recording>,
+    /// Whether the fastest driver has shown that it is slower without its bravery.
+    proved: bool,
     pub cuts: Cuts,
 }
 
@@ -313,6 +408,7 @@ impl Generator {
             reach: REACH,
             stage: Stage::Laying,
             runs: Vec::new(),
+            proved: false,
             cuts: Vec::new(),
         }
     }
@@ -365,6 +461,7 @@ impl Generator {
         self.shorten(from.saturating_sub(back));
         self.stage = Stage::Laying;
         self.runs.clear();
+        self.proved = false;
     }
 
     fn shorten(&mut self, figures: usize) {
@@ -392,6 +489,10 @@ impl Generator {
             }
             length = self.parts.iter().map(|p| p.piece().length).sum();
         }
+        if self.new_figures() < NEW {
+            self.cut(self.parts.len() * 2 / 3, Cut::Tame);
+            return;
+        }
         if self
             .append(&mut site, &["straight-2", "finish"], false, false)
             .is_none()
@@ -409,15 +510,22 @@ impl Generator {
             Err(faults) => unreachable!("the generator laid a bad track: {faults:?}"),
         };
         // The plans of all drivers first: they cost next to nothing.
-        for skill in &SKILLS {
-            if let Some(along) = Line::new(&course, skill, 0.0).too_slow() {
+        for skill in SKILLS[..SKILLS.len() - 1].iter().chain([&MEEK]) {
+            let line = Line::new(&course, skill, 0.0);
+            if let Some(along) = line.too_slow() {
                 self.cut(course.find(along).0, Cut::TooSlow);
                 return;
             }
         }
+        let meek = Line::new(&course, &MEEK, 0.0).time();
+        let driver = Driver::new(&course, SKILLS[SKILLS.len() - 1]);
+        if meek - driver.line.time() < BRAVERY[usize::from(self.id.level)] {
+            self.cut(self.parts.len() / 2, Cut::Tame);
+            return;
+        }
         let run = Run::new(Arc::clone(&course));
         // The fastest first: it is the likeliest to fall.
-        let attempt = Attempt::new(run.clone(), SKILLS[SKILLS.len() - 1]);
+        let attempt = Attempt::with(run.clone(), driver);
         self.stage = Stage::Driving(Box::new((track, course, run, attempt)));
     }
 
@@ -427,6 +535,18 @@ impl Generator {
         result: Result<(), Trouble>,
     ) -> Progress {
         let (track, course, run, attempt) = driving;
+        if !self.proved && !self.runs.is_empty() {
+            // The fastest without its bravery: if that falls, it needs it all the more.
+            let gold = self.runs[0].time;
+            let meek = attempt.run.finished;
+            if meek.is_some_and(|meek| meek < gold + PROVED) {
+                self.cut(track.parts.len() / 2, Cut::Tame);
+                return Progress::Working(self.share());
+            }
+            self.proved = true;
+            self.send((track, course, run), SKILLS[SKILLS.len() - 2]);
+            return Progress::Working(self.share());
+        }
         if let Err(trouble) = result {
             let why = match trouble {
                 Trouble::Fell(_) => Cut::Fell,
@@ -456,16 +576,28 @@ impl Generator {
                 runs,
             }));
         }
-        let skill = SKILLS[SKILLS.len() - 1 - self.runs.len()];
+        let next = if self.proved {
+            SKILLS[SKILLS.len() - 1 - self.runs.len()]
+        } else {
+            MEEK
+        };
+        self.send((track, course, run), next);
+        Progress::Working(self.share())
+    }
+
+    /// Has somebody drive the track next.
+    fn send(&mut self, (track, course, run): (Track, Arc<Course>, Run), skill: Skill) {
         let attempt = Attempt::new(run.clone(), skill);
         self.stage = Stage::Driving(Box::new((track, course, run, attempt)));
-        Progress::Working(self.share())
     }
 
     /// Lays one more figure, whichever fits.
     fn figure(&mut self, site: &mut Site) -> bool {
         let level = usize::from(self.id.level);
         let at = self.parts.last().map_or(0, |part| part.exit().level);
+        // Half of the road is laid, and it has little yet of what its level is about.
+        let laid: f32 = self.parts.iter().map(|part| part.piece().length).sum();
+        let hurry = laid > self.length * 0.45 && self.new_figures() < NEW;
         let mut weights: Vec<f32> = FIGURES
             .iter()
             .enumerate()
@@ -482,7 +614,7 @@ impl Generator {
                 }
                 let new = usize::from(figure.level) == level && level > 0;
                 if new && !self.figures.iter().any(|&(_, before)| before == i) {
-                    weight *= 1.6;
+                    weight *= if hurry { 6.0 } else { 1.6 };
                 }
                 match figure.id {
                     "climb" if at > 14 => 0.0,
@@ -494,7 +626,7 @@ impl Generator {
             })
             .collect();
         // Loose road comes in stretches of a few figures.
-        let loose = [0.0, 0.12, 0.22, 0.2, 0.16][level];
+        let loose = [0.0, 0.12, 0.17, 0.16, 0.16][level];
         self.dirt = if self.dirt {
             self.chance.happens(0.62)
         } else {
@@ -521,12 +653,23 @@ impl Generator {
             if gate {
                 pieces.push("gate");
             }
+            // A short straight may as well have a pad at its side.
+            let calm = self.parts.iter().rev().take(4);
+            let mut calm = calm.clone().all(|part| part.piece().pads.is_empty())
+                && !FIGURES[pick].pieces.iter().any(|id| id.contains("boost"));
             for &piece in FIGURES[pick].pieces {
-                match piece.strip_prefix('*') {
-                    Some(maybe) if self.chance.happens(0.5) => pieces.push(maybe),
-                    Some(_) => {}
-                    None => pieces.push(piece),
-                }
+                let piece = match piece.strip_prefix('*') {
+                    Some(_) if self.chance.happens(0.5) => continue,
+                    Some(maybe) => maybe,
+                    None => piece,
+                };
+                let offers = calm && piece == "straight" && self.chance.happens(OFFERS[level]);
+                calm &= !offers;
+                pieces.push(match if offers { "boost?" } else { piece } {
+                    "boost?" if self.chance.happens(0.5) => "boost<",
+                    "boost?" => "boost>",
+                    piece => piece,
+                });
             }
             let left = self.chance.happens(0.5);
             let begin = self.parts.len();
@@ -538,6 +681,15 @@ impl Generator {
             }
             weights[pick] = 0.0;
         }
+    }
+
+    /// How many different figures it has that are new on its level.
+    fn new_figures(&self) -> usize {
+        let new = |i: usize| FIGURES[i].level == self.id.level;
+        let mut laid: Vec<usize> = self.figures.iter().map(|&(_, i)| i).collect();
+        laid.sort_unstable();
+        laid.dedup();
+        laid.into_iter().filter(|&i| new(i)).count()
     }
 
     fn gate_due(&self) -> bool {
@@ -556,7 +708,7 @@ impl Generator {
         let begin = self.parts.len();
         let mut builder = Builder::new(0);
         builder.next = self.parts.last()?.exit();
-        builder.surface = if self.dirt {
+        let ground = if self.dirt {
             Surface::Dirt
         } else {
             Surface::Tarmac
@@ -565,10 +717,23 @@ impl Generator {
             self.id.level == 0 || self.chance.happens(0.45 - 0.08 * f32::from(self.id.level));
         let mut fits = true;
         for id in ids {
-            let id = match (id.strip_suffix('<'), id.strip_suffix('>')) {
-                (Some(id), _) => format!("{id}-{}", if left { "l" } else { "r" }),
-                (_, Some(id)) => format!("{id}-{}", if left { "r" } else { "l" }),
-                _ => (*id).to_owned(),
+            let (id, ice) = id.strip_prefix('=').map_or((*id, false), |id| (id, true));
+            builder.surface = if ice { Surface::Ice } else { ground };
+            let (id, to_left) = match (id.strip_suffix('<'), id.strip_suffix('>')) {
+                (Some(id), _) => (id, Some(left)),
+                (_, Some(id)) => (id, Some(!left)),
+                _ => (id, None),
+            };
+            builder.pad = match to_left {
+                Some(true) => Side::Left,
+                Some(false) => Side::Right,
+                None => Side::Middle,
+            };
+            let id = match to_left {
+                Some(to_left) if id != "boost" => {
+                    format!("{id}-{}", if to_left { "l" } else { "r" })
+                }
+                _ => id.to_owned(),
             };
             let part = builder.push(Piece::number(&id).expect("a piece of the kit"));
             let out = part.exit();
@@ -589,6 +754,7 @@ impl Generator {
                 at: builder.next,
                 surface: Surface::Tarmac,
                 rails: false,
+                pad: Side::Middle,
             };
             fits = free(site, &ahead);
         }

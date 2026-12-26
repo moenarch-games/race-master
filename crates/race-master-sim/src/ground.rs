@@ -27,6 +27,8 @@ pub struct Touch {
     pub point: Vector,
     /// Away from the road, on the side the ray came from.
     pub normal: Vector,
+    /// The way the road leads.
+    pub ahead: Vector,
     pub surface: Surface,
     /// On a pad that pushes.
     pub boost: bool,
@@ -57,6 +59,7 @@ impl Ground for Surface {
             distance: share * reach.length(),
             point: origin + reach * share,
             normal: Vector::Y,
+            ahead: -Vector::Z,
             surface: *self,
             boost: false,
             part: 0,
@@ -164,16 +167,16 @@ impl Ground for Road {
         }
         let point = from + way * distance;
         let side = (point - frame.at).dot(frame.right());
-        let boost = piece
-            .pads
-            .iter()
-            .any(|pad| (pad.from..=pad.to).contains(&frame.along) && side.abs() <= pad.half);
+        let boost = part
+            .pads()
+            .any(|pad| (pad.from..=pad.to).contains(&frame.along) && pad.under(side));
         let above = way.dot(frame.up) < 0.0;
         let normal = part.at.outward(frame.up);
         Some(Touch {
             distance,
             point: part.to_world(point),
             normal: if above { normal } else { -normal },
+            ahead: part.at.outward(frame.ahead),
             surface: part.surface,
             boost: boost && above,
             part: index,

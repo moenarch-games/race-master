@@ -10,7 +10,7 @@
 //! - Nobody finished: there are no medals, and the track is not ready to be shared.
 
 use crate::car::Controls;
-use crate::driver::SKILLS;
+use crate::driver::{Aim, SKILLS};
 use crate::replay::{Attempt, Recording, Refusal, Trouble};
 use crate::run::Run;
 use crate::track::Track;
@@ -83,6 +83,8 @@ pub struct Trial {
     pub shown: Option<Result<Recording, Refusal>>,
     /// How each of [`SKILLS`] fared.
     pub drivers: Vec<Result<Recording, Trouble>>,
+    /// What the fastest of them does about each pad of the course, once it has driven.
+    pub aims: Vec<Aim>,
 }
 
 impl Trial {
@@ -104,6 +106,7 @@ impl Trial {
             attempt: None,
             shown,
             drivers: Vec::new(),
+            aims: Vec::new(),
         }
     }
 
@@ -169,6 +172,7 @@ impl Trial {
             let run = result.map(|()| {
                 Recording::of(&attempt.run, &self.track, controls).expect("a finished run")
             });
+            self.aims.clone_from(&attempt.driver.line.aims);
             self.drivers.push(run);
             self.attempt = None;
         }

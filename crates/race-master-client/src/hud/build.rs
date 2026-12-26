@@ -15,7 +15,8 @@ use crate::prepare::LEVEL_NAMES;
 use race_master_sim::medals::{Medals, Reference};
 use race_master_sim::piece::PIECES;
 use race_master_sim::replay::clock;
-use race_master_sim::track::PROPS;
+use race_master_sim::surface::Surface;
+use race_master_sim::track::{PROPS, Side as Lies};
 use render_engine::glam::{Vec2, Vec4};
 
 /// A track being built, for the HUD.
@@ -309,7 +310,7 @@ impl Hud {
     fn tools(&mut self, shown: &Shown, building: &Building, size: Vec2, top: f32) {
         let s = self.scale;
         let builder = building.builder;
-        let (dirt, rails, left) = builder.set();
+        let (surface, rails, left) = builder.set();
         let some = !builder.chosen.is_empty() || builder.prop.is_some();
         let (undo, redo) = builder.draft.history();
         let level = format!("Level {}", builder.level);
@@ -319,10 +320,21 @@ impl Hud {
             "By machine".to_owned()
         };
         let act = Button::Action;
-        let surface = if dirt { "Dirt" } else { "Tarmac" };
-        let side = if left { "Left" } else { "Right" };
+        let loose = surface != Surface::Tarmac;
+        let surface = match surface {
+            Surface::Tarmac => "Tarmac",
+            Surface::Dirt => "Dirt",
+            Surface::Ice => "Ice",
+        };
+        let (side, left) = match builder.pad() {
+            Some(Lies::Middle) => ("Pad middle", false),
+            Some(Lies::Left) => ("Pad left", true),
+            Some(Lies::Right) => ("Pad right", true),
+            None if left => ("Left", true),
+            None => ("Right", false),
+        };
         let mut row: Vec<(String, bool, Button)> = vec![
-            (surface.to_owned(), dirt, act(controls::SURFACE)),
+            (surface.to_owned(), loose, act(controls::SURFACE)),
             ("Rails".to_owned(), rails, act(controls::RAILS)),
             (side.to_owned(), left, act(controls::MIRROR)),
         ];

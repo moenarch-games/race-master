@@ -7,6 +7,10 @@ jumps, one very fast car, and the clock.
 
 ![The car in a banked bend, with clock, medal times and speed](docs/pictures/banked-bend.jpg)
 
+The fast way is seldom the way the road leads by itself. Glowing pads throw the car forward, but only one
+that drives over them straight, with both sides on them and the wheels on the road, and they lie where the
+bend does not take you. Ice hardly brakes or turns: what is to be done on it has to be begun before it.
+
 A try takes about a minute, and one key puts you back on the start line at once. You drive against
 ghosts: the next medal's, and your own best. Every checkpoint says how far ahead or behind you are.
 The physics is exact: the same driving gives the same time, to the hundredth, on every machine and in
@@ -60,6 +64,11 @@ a checkpoint puts you there with the speed you had; the clock goes on.
 - Full speed up to a loop, and full speed through it: too slow, and the car drops from its top.
 - On tarmac the car holds until it is asked too much. On dirt it slides early; brake into the bend and
   let it come round.
+- A pad is an offer. Drive straight over it with both sides on it, or it does nothing. Beside the road's
+  middle it asks for a way there, before a bend for brakes, and out of one for a late turn.
+- Ice rolls as fast as tarmac. Brake before it, turn in early, and wait.
+- Gold leaves its way for the pads that pay; there is at least one on every generated track. Silver and
+  bronze come without.
 - In the air you can still turn the car a little and dip its nose.
 
 The page's address always leads to the track you drive (`?track=3`, `?seed=4711&level=4`).
@@ -77,15 +86,16 @@ B on any track lets you change a copy of it; **Build → New track** in the menu
    piece under the pointer.
 4. What is wrong is marked in the track: the piece, the place, and the reason in words.
 5. With a finish at its end the three machine drivers try it, and their times are the medals. If they fall,
-   the place is marked, and your own time sets gold.
+   the place is marked, and your own time sets gold. At a pad beside the way it says whether the gold driver
+   goes for it: one that nobody would leave their way for asks for nothing.
 
 | | Keyboard and mouse | Gamepad |
 | --- | --- | --- |
 | Lay the piece | Space, Enter, click | A |
 | Other piece | Left, Right, Up, Down, palette | LB, RB |
-| Left or right version, turn | X, Q, E | d-pad left, right |
+| Left or right version, turn; a boost's pad to the left, right, middle | X, Q, E | d-pad left, right |
 | Higher, lower (away from the road) | R, F | d-pad up, down |
-| Tarmac or dirt, rails | T, G | |
+| Tarmac, dirt or ice; rails | T, G | |
 | Undo, do again | Z, Y or Shift+Z | X |
 | Take the last piece off | Backspace | B |
 | Choose pieces | click, Shift+click for all between | |
