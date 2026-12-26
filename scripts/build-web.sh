@@ -34,9 +34,9 @@ rm -rf web/dist
 cp web/index.html web/exchange.js web/dist/
 scripts/fetch-webgl.sh
 
-# The game owns split.ts. The pinned browser client owns pairing, controllers and the two views.
-revision=600dc86f8ccf79793ef3977848481134e52592e8
-digest=56d19cbcd5b5302c8efba86fa845d16461a4b37fb5fb2e7396c712c65f65fd53
+# The game owns split.ts. The pinned browser client owns pairing, controllers and the split views.
+revision=1c8ebf7249fc12dd1b66e4bd6e64a924f46de63a
+digest=ab801f4568884b8181ad8f64505622814413f299c7a500a4fd07656a535106e0
 archive=target/multiplayer-setup-service.tar.gz
 if ! echo "$digest  $archive" | sha256sum --check --status 2>/dev/null; then
   curl -fsSL --retry 3 --max-time 120 "https://codeload.github.com/moritzbrantner/multiplayer-setup-service/tar.gz/$revision" -o "$archive"

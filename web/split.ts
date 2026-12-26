@@ -13,6 +13,7 @@ if (seed && /^\d{1,10}$/.test(seed) && Number(seed) <= 0xffffffff) {
 if (params.get("renderer") === "webgl2") { source.searchParams.set("renderer", "webgl2"); }
 
 splitScreen({
+  maxPlayers: 4,
   title: "Race Master · Fastest time",
   source,
   buttons: [
