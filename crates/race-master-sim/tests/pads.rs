@@ -39,7 +39,7 @@ fn roll(pad: Side, off: f32, askew: f32) -> (Vec<Event>, f32) {
         40.0,
     );
     let mut events = Vec::new();
-    for _ in 0..70 {
+    for _ in 0..120 {
         events.extend(run.tick(Controls::new(0.0, 0.3, 0.0)));
     }
     (events, run.motion().speed())

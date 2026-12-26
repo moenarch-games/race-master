@@ -3,7 +3,8 @@
 //! - `sweep COUNT [LEVEL] [FIRST]`: makes that many seeds of a level (or of all) and reports how
 //!   they came out.
 //! - `show SEED LEVEL`: one track's pieces, times and text.
-//! - `list COUNT LEVEL [FIRST]`: a line for each seed, to pick from.
+//! - `list COUNT LEVEL [FIRST]`: a line for each seed, to pick from. `~` is dirt, `=` ice, `<` and
+//!   `>` a pad at a side.
 //! - `drive SEED LEVEL SKILL`: how the machine driver goes, a line every tenth of a second.
 //! - `series`: makes the picked seeds and prints what `src/series.json` holds. The game takes the
 //!   file, not the seeds: a later generator changes no track of the series.
@@ -13,7 +14,7 @@ use race_master_sim::generate::{Cut, Generator, LEVELS, Made, TrackId};
 use race_master_sim::replay::clock;
 use race_master_sim::run::{Event, Run};
 use race_master_sim::surface::Surface;
-use race_master_sim::track::Course;
+use race_master_sim::track::{Course, Side};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,21 +72,41 @@ fn main() {
 
 /// Level, seed, name and what the track is about.
 const PICKS: &[(u8, u32, &str, &str)] = &[
-    (0, 5, "Low Tide", "Banked bends and nothing to fear"),
-    (0, 9, "Lighthouse Road", "Up and down over the water"),
-    (1, 1, "Sandbar", "Humps and a chicane"),
-    (1, 5, "Dune Run", "The first dirt: brake into the bend"),
-    (2, 13, "Breakwater", "Bowls, and a jump"),
-    (2, 6, "Gravel Spit", "Dirt, a narrow road and a hairpin"),
+    (
+        0,
+        15,
+        "Low Tide",
+        "Banked bends, and two pads beside the way",
+    ),
+    (
+        0,
+        8,
+        "Lighthouse Road",
+        "Over the hill, and which pad is worth the bend after it",
+    ),
+    (
+        1,
+        8,
+        "Sandbar",
+        "Dips, a chicane, and pads just before the bends",
+    ),
+    (1, 20, "Dune Run", "The first dirt: brake into the bend"),
+    (2, 5, "Breakwater", "Bowls, a jump and a hairpin"),
+    (2, 18, "First Frost", "The first ice: be slow before it"),
     (
         3,
-        16,
+        11,
         "Harbour Wall",
-        "Drive on the walls, drop off the end",
+        "Walls, and a leap that ends in a bend",
     ),
-    (3, 24, "Long Reach", "Two far jumps and a drop"),
-    (4, 19, "Riptide", "Loops, and out of one onto a wall"),
-    (4, 14, "Storm Surge", "Everything at once"),
+    (
+        3,
+        12,
+        "Cold Reach",
+        "An icy bank, a drop, pads from side to side",
+    ),
+    (4, 12, "Riptide", "Loops, and out of one onto a wall"),
+    (4, 23, "Storm Surge", "Everything at once"),
 ];
 
 fn series() {
@@ -144,12 +165,17 @@ fn names(made: &Made) -> Vec<String> {
         .parts
         .iter()
         .map(|part| {
-            let dirt = if part.surface == Surface::Dirt {
-                "~"
-            } else {
-                ""
+            let surface = match part.surface {
+                Surface::Tarmac => "",
+                Surface::Dirt => "~",
+                Surface::Ice => "=",
             };
-            format!("{dirt}{}", part.piece().id)
+            let pad = match part.pad {
+                Side::Middle => "",
+                Side::Left => "<",
+                Side::Right => ">",
+            };
+            format!("{surface}{}{pad}", part.piece().id)
         })
         .collect()
 }

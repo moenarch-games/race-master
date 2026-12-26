@@ -51,8 +51,8 @@ are listed as open.
   not before somebody who builds asks for it; then a piece that parts and one that joins, together.
 - **What does a higher level bring?** Now: something to do, and only a little length. First pads beside the
   way, then dirt, crests and pads before a bend, then jumps, ice and pads on alternating sides, then walls
-  and leaps that end in a bend, at last loops. Every track has at least two of the figures its level brings. *Recommended:* keep, and say after driving which level feels
-  like the one before.
+  and leaps that end in a bend, at last loops. Every track has at least two of the figures its level brings.
+  *Recommended:* keep, and say after driving which level feels like the one before.
 - **Generated or made by hand?** Now: both. Ten standing tracks picked from generated ones, any seed, and
   what players build. *Recommended:* once good tracks were sent around for a while, replace some of the ten
   by built ones.
@@ -113,9 +113,9 @@ are listed as open.
   checkpoint the car has the speed it passed it with, and only the lost time counts. In the sea it goes
   back by itself. *Recommended:* keep.
 - **What are the medals?** Now: the times of three machine drivers. Only the gold one leaves its way for pads
-  where that pays, and no track is given out on which it does not. So
-  bronze is careful driving, silver clean driving, and gold takes the braver line too. *Recommended:* watch
-  how often gold is reached and move the drivers' daring, never single times.
+  where that pays, and no track is given out on which it does not. So bronze is careful driving, silver clean
+  driving, and gold takes the braver line too. *Recommended:* watch how often gold is reached and move the
+  drivers' daring, never single times.
 
 ### Later
 

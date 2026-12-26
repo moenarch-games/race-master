@@ -61,7 +61,7 @@ fn the_series_is_ten_different_tracks_that_can_be_sent_as_text() {
 
 /// Texts of tracks as the versions before wrote them. They must open for ever: add one with every
 /// change of the text, and never change one.
-const OLD: [(&str, usize, usize, u64); 2] = [
+const OLD: [(&str, usize, usize, u64); 3] = [
     // Milestone 1: the road alone.
     (
         "t1g02000040000010d0cjg60g41r1g6a8408fj0883hc9070g80c2h00wa182051g00g0mj",
@@ -75,6 +75,13 @@ const OLD: [(&str, usize, usize, u64); 2] = [
         5,
         2,
         17_991_827_194_981_982_285,
+    ),
+    // Milestone 3: ice, and pads at both sides.
+    (
+        "t1g0300006000000r3gch160w58a2r50r2ym",
+        9,
+        0,
+        1_698_331_168_458_173_321,
     ),
 ];
 

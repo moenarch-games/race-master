@@ -14,13 +14,14 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 
 ## Tracks
 
-- A `Track` is a list of `Placed` pieces: which, where on the grid, tarmac or dirt, rails or none. Order does not matter: `Track::check` finds the way from the start and names every fault. Generated and handmade tracks pass the same check; there is no second rule book, in the editor either. What stands around it (`Prop`) is data too, but not part of the fingerprint that times belong to.
+- A `Track` is a list of `Placed` pieces: which, where on the grid, its surface, rails or none, and where across the road its pad lies. Order does not matter: `Track::check` finds the way from the start and names every fault. Generated and handmade tracks pass the same check; there is no second rule book, in the editor either. What stands around it (`Prop`) is data too, but not part of the fingerprint that times belong to.
 - `edit::Draft` is a track being built. The road has one operation, some pieces go and others come (`Edit::Road`), and each is undone exactly. `Track::stretch` and `Run::from` drive a piece of an unfinished one, `generate::Stretch` lays figures on at its open end.
 - `Stage::build` takes the whole track every time and exchanges only what differs, so building and driving share it. The editor has no rules: it shows `Track::check` and `Draft::faults` in words (`Builder::explain`).
 - A stored track opens for ever: the numbers of pieces and props, the grid and the text's sections (`t1` road, `s1` scenery) never change. New sections get new names, new pieces and props go to the end, and `tests/series.rs` keeps texts of every version. A piece that changes its shape leaves old tracks with faults that the check names, not unreadable.
 - A piece is a road swept along `frames` in its own space: way ahead, up, half width. The drawn mesh, the wheels' ground, the body's collision, the cells it fills and its joins all come from them. Pieces join when their `Join`s agree; at a join the road is always level across and `HALF` wide.
 - Wheels are rays, not bodies. The ray finds the piece with physics-engine, then stands on the smooth curve through the frames, not on the triangle: that is why no seam and no facet is felt at 300 km/h. The body's corners feel the same curve; solid blocks and cars' boxes are the engine's.
-- `Generator` lays figures, then three `Attempt`s drive the track. Where one falls, the track is cut back and grows on in another way. No track reaches a player that they did not finish.
+- `Generator` lays figures, then three `Attempt`s drive the track. Where one falls, the track is cut back and grows on in another way. No track reaches a player that they did not finish, and none on which the gold driver wins nothing by its bravery: it is driven once more without (`Cut::Tame`).
+- A driver plans a `Line` and decides about every pad (`Aim`). What a player should be able to win time with, the gold driver has to know, or the medals stop telling good driving from careful.
 
 ## Determinism
 
@@ -43,6 +44,7 @@ CI (`Validate`) runs these on every pull request. Run one here only to reproduce
 Tools for looking at a result, started with `heavy` here:
 
 - `cargo run --release -p race-master-sim --example handling` after a change to the car: the table of `docs/handling.md`. `-- joins` drives every pair of pieces that can adjoin and lists what goes wrong.
-- `cargo run --release -p race-master-sim --example tracks -- sweep 100` after a change to pieces, car, driver or generator: how many seeds come out, why tracks were cut, times and pieces. `-- show SEED LEVEL` prints one track, `-- drive SEED LEVEL SKILL` one run second by second.
+- `cargo run --release -p race-master-sim --example tracks -- sweep 100` after a change to pieces, car, driver or generator: how many seeds come out, why tracks were cut, times and pieces. `-- show SEED LEVEL` prints one track, `-- series` the ten that come with the game, `-- drive SEED LEVEL SKILL` one run second by second.
+- `cargo run --release -p race-master-sim --example audit` after a change to what a track asks: where the ten tracks' time is won between the drivers, how far a searching driver gets under gold and by what, what going back costs. `-- levels 24` says what each level asks for. The first takes minutes; `-- 1 5` drives only some.
 - `cargo run --release -p race-master-sim --example editing`: how long an edit, its check and the switch to driving take on the longest track.
 - `cargo run --release -p race-master-client -- --track 3 --drive gold --frames 900 --screenshot out.png` after a visual change, and look at the picture. A frame is a tick; `--every N` writes more of them, `--view over` shows the whole track. `--build new --do 'key:Space;press:Tile(30);wait:60;shot:loop'` plays the editor for pictures; the steps are at `perform` in `offscreen.rs`. Without a GPU set `WGPU_FORCE_FALLBACK_ADAPTER=1` (lavapipe).

@@ -1,52 +1,52 @@
 [
   {
     "name": "Low Tide",
-    "note": "Banked bends and nothing to fear",
-    "text": "t1g02000080000014d081hj0ga2rcg478324202pr"
+    "note": "Banked bends, and two pads beside the way",
+    "text": "t1g02000070000014s081rajm41811j0rpgpd886g21m1hj10190"
   },
   {
     "name": "Lighthouse Road",
-    "note": "Up and down over the water",
-    "text": "t1g02000070000014z08g220ra0g11y8111ch26903086h20rx0g0j0"
+    "note": "Over the hill, and which pad is worth the bend after it",
+    "text": "t1g02000060000014h086hy811gnd846gp185080gagn5882g4041g"
   },
   {
     "name": "Sandbar",
-    "note": "Humps and a chicane",
-    "text": "t1g0200008000001034m1hj0r22r22c0rxg8906983k48160gs0c6g80bn"
+    "note": "Dips, a chicane, and pads just before the bends",
+    "text": "t1g020000500000116gn08e0030852d1arkwd208110c10q38kh441a0w4180mc"
   },
   {
     "name": "Dune Run",
     "note": "The first dirt: brake into the bend",
-    "text": "t1g0200007000001450829t0cr0e10g5r34m1gb10h085gm15608jg6101s4"
+    "text": "t1g0200006000001430a2r50r21a31h0gv1m1re403jw98468agn8884c32cjg60gbgp5882c113n0"
   },
   {
     "name": "Breakwater",
-    "note": "Bowls, and a jump",
-    "text": "t1g0200006000001440acg00rd08dg70rk4m1r44044w1hc2g24mk063r30g0j2"
+    "note": "Bowls, a jump and a hairpin",
+    "text": "t1g02000070000010f0eb140g4mwc866m5ba41m0wa2e2mn10bg851y8110e6gg0rs0g0t8"
   },
   {
-    "name": "Gravel Spit",
-    "note": "Dirt, a narrow road and a hairpin",
-    "text": "t1g0200006000001164m1gq0gsgrc9j6cf081r440r1j1h4203gm4882c41ekgk0rbg841h5rj0eehj0gcgg9r24pd"
+    "name": "First Frost",
+    "note": "The first ice: be slow before it",
+    "text": "t1g0200006000001050geg62r20m2886m47a4hm0w324jrb442262n10rhgp8884c62251310bg453t"
   },
   {
     "name": "Harbour Wall",
-    "note": "Drive on the walls, drop off the end",
-    "text": "t1g02000040000010d0cjg60g41r1g6a8408fj0883hc9070g80c2h00wa182051g00g0mj"
+    "note": "Walls, and a leap that ends in a bend",
+    "text": "t1g0200007000001430a2m59r0hc1846041r1st4m5ja11010e0c22f1c8gc4040r53g1g80ft"
   },
   {
-    "name": "Long Reach",
-    "note": "Two far jumps and a drop",
-    "text": "t1g0200004000001030m8060gf0c2g8a04g88hj0w330mg80g3101g69830g7060gn141ra2g4n04882g40640"
+    "name": "Cold Reach",
+    "note": "An icy bank, a drop, pads from side to side",
+    "text": "t1g02000080000014306cj07c31610m0x91220n388g80g9110h40rap43362hg7433611h1crgcc8ap4430203s8"
   },
   {
     "name": "Riptide",
     "note": "Loops, and out of one onto a wall",
-    "text": "t1g020000600000105gg0sw00tgc4r42050gm083r30861a0r30m21w0r20m28t6gsggc03m0"
+    "text": "t1g0200005000001050g98ag430011d1c8gg409118jm4060g50gf1m0w234b8b0440428207f"
   },
   {
     "name": "Storm Surge",
     "note": "Everything at once",
-    "text": "t1g02000040000010r1jcg40w214b0718ggg8sw4432411j3c5222134gg1t1gk0gb0ee0n0rbhw4g70gr0cmg90rs2g1r80w10as0"
+    "text": "t1g020000600000145g21g31a0gg0ra044069011a0gc0r40gf0ejh09m5a21100s7jwr866020eckh1c0kw02088407y0"
   }
 ]

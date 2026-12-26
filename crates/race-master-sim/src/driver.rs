@@ -99,6 +99,8 @@ const ON_PAD: f32 = 1.0;
 const BEFORE_PAD: f32 = 8.0;
 /// A pad at the side has to be worth this much (seconds): less is not sure.
 const WORTH: f32 = 0.05;
+/// Less grip than this is ice, with what everybody leaves on it.
+const SLICK: f32 = 0.5;
 
 impl Line {
     /// The line of `skill` over `course`, for a car that comes to its start at `speed`.
@@ -346,9 +348,14 @@ impl Line {
             let down = self.places[i.saturating_sub(12)..i]
                 .iter()
                 .any(|place| !place.paved);
+            // Too fast onto ice cannot be made good there, so the last stretch before it keeps some
+            // of the brakes in hand.
+            let slick = |place: &Place| place.mu < SLICK;
+            let ice = !slick(&here) && self.places[i..count.min(i + 12)].iter().any(slick);
+            let share = if ice { 0.6 } else { 0.82 };
             let brake = if here.paved && next.paved && !down {
                 let pushed = if here.pushed { build::BOOST } else { 0.0 };
-                left.min(build::BRAKES * 0.82) - pushed
+                left.min(build::BRAKES * share) - pushed
             } else {
                 0.0
             };
