@@ -14,7 +14,9 @@ use crate::piece::{Join, PIECES, Piece};
 use crate::replay::{Attempt, Recording, Trouble};
 use crate::run::Run;
 use crate::surface::Surface;
-use crate::track::{Builder, Course, FARTHEST, HIGHEST, LOWEST, MOST_PIECES, Placed, Site, Track};
+use crate::track::{
+    Builder, Course, FARTHEST, HIGHEST, LOWEST, MOST_PIECES, Placed, Side, Site, Track,
+};
 use std::sync::Arc;
 
 /// Raised by every change that makes another track of the same seed.
@@ -589,6 +591,7 @@ impl Generator {
                 at: builder.next,
                 surface: Surface::Tarmac,
                 rails: false,
+                pad: Side::Middle,
             };
             fits = free(site, &ahead);
         }

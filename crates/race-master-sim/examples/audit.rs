@@ -2,17 +2,18 @@
 //! driver that searches gets under gold and by what, what each piece does to the way it is driven,
 //! what going back to a checkpoint costs, and what a steering hand in the air is worth.
 //!
-//! `audit SEEDS [FIRST]`: over the series and that many seeds of each level. `audit 0` takes the
-//! series alone.
+//! - `audit [FROM] [TO]`: all of it over the series, or over its tracks from one number to another.
+//! - `audit levels SEEDS [FIRST]`: what the gold driver has to do on that many seeds of each level,
+//!   without the search and the tries, which take most of the time.
 
 use race_master_sim::car::Controls;
-use race_master_sim::driver::{Driver, Line, SKILLS, Skill};
+use race_master_sim::driver::{Aim, Driver, Line, SKILLS, Skill};
 use race_master_sim::generate::{Generator, LEVELS, TrackId};
 use race_master_sim::replay::Attempt;
 use race_master_sim::run::{Event, Run};
 use race_master_sim::series::SERIES;
 use race_master_sim::surface::Surface;
-use race_master_sim::track::{Course, Placed};
+use race_master_sim::track::{Course, Placed, Side};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -90,11 +91,11 @@ fn trace(mut run: Run, driver: &Driver, mut meddle: impl FnMut(&Run, &mut Contro
     trace
 }
 
-fn plan(course: &Course, skills: &[Skill]) -> Driver {
+fn plan(course: &Course, skills: &[Skill], aims: &[Aim]) -> Driver {
     // A braver bend begins with its brakes: a skill holds from a little before its part.
     let of = |along: f32| skills[course.find(along).0];
     Driver {
-        line: Line::varied(course, &of, 0.0),
+        line: Line::varied(course, &of, aims, 0.0),
         skill: GOLD,
     }
 }
@@ -102,20 +103,25 @@ fn plan(course: &Course, skills: &[Skill]) -> Driver {
 /// The fastest way a search finds: first one skill for all of the track, then part by part.
 struct Found {
     skills: Vec<Skill>,
+    aims: Vec<Aim>,
     whole: u32,
     best: Trace,
 }
 
-fn search(course: &Arc<Course>, fresh: &Run, rounds: usize) -> Found {
+fn search(course: &Arc<Course>, fresh: &Run, gold: &Line, rounds: usize) -> Found {
     let parts = course.parts.len();
-    let drive = |skills: &[Skill]| trace(fresh.clone(), &plan(course, skills), |_, _| {});
+    let drive = |skills: &[Skill], aims: &[Aim]| {
+        trace(fresh.clone(), &plan(course, skills, aims), |_, _| {})
+    };
     let mut skills = vec![GOLD; parts];
-    let mut best = drive(&skills);
+    let mut aims = gold.aims.clone();
+    let mut best = drive(&skills, &aims);
     let better = |new: &Trace, old: &Trace| {
         new.time
             .is_some_and(|time| old.time.is_none_or(|old| time < old))
     };
-    for grip in [0.76, 0.82, 0.88, 0.94, 1.0, 1.06] {
+    let grips = [0.76, 0.82, 0.88, 0.94, 1.0, 1.06];
+    for &grip in &grips[..if rounds > 0 { grips.len() } else { 0 }] {
         for width in [0.6, 0.8, 0.9, 1.0] {
             let all = vec![
                 Skill {
@@ -125,7 +131,7 @@ fn search(course: &Arc<Course>, fresh: &Run, rounds: usize) -> Found {
                 };
                 parts
             ];
-            let new = drive(&all);
+            let new = drive(&all, &aims);
             if better(&new, &best) {
                 (skills, best) = (all, new);
             }
@@ -133,6 +139,16 @@ fn search(course: &Arc<Course>, fresh: &Run, rounds: usize) -> Found {
     }
     let whole = best.time.unwrap_or(0);
     for round in 0..rounds {
+        for pad in 0..aims.len() {
+            for aim in [Aim::Take, Aim::Down, Aim::Pass] {
+                let mut other = aims.clone();
+                other[pad] = aim;
+                let new = drive(&skills, &other);
+                if better(&new, &best) {
+                    (aims, best) = (other, new);
+                }
+            }
+        }
         let step = if round == 0 { 0.12 } else { 0.05 };
         for part in 0..parts {
             for (grip, width) in [(step, 0.0), (-step, 0.0), (0.0, 0.2), (0.0, -0.3)] {
@@ -142,7 +158,7 @@ fn search(course: &Arc<Course>, fresh: &Run, rounds: usize) -> Found {
                     skill.grip = (skill.grip + grip).clamp(0.4, 1.25);
                     skill.width = (skill.width + width).clamp(0.0, 1.0);
                 }
-                let new = drive(&other);
+                let new = drive(&other, &aims);
                 if better(&new, &best) {
                     (skills, best) = (other, new);
                 }
@@ -151,6 +167,7 @@ fn search(course: &Arc<Course>, fresh: &Run, rounds: usize) -> Found {
     }
     Found {
         skills,
+        aims,
         whole,
         best,
     }
@@ -162,6 +179,9 @@ struct Audit {
     level: Option<u8>,
     course: Arc<Course>,
     drivers: Vec<Trace>,
+    /// What the gold driver does about each pad, and its time if it leaves its way for none.
+    aims: Vec<Aim>,
+    meek: Trace,
     found: Found,
     /// Seconds lost by going back as soon as each checkpoint is passed, and 1 and 3 s after it.
     back: Vec<[f32; 3]>,
@@ -169,7 +189,7 @@ struct Audit {
     hands: Vec<(f32, f32)>,
 }
 
-fn audit(name: String, level: Option<u8>, course: Arc<Course>) -> Audit {
+fn audit(name: String, level: Option<u8>, course: Arc<Course>, whole: bool) -> Audit {
     let fresh = Run::new(Arc::clone(&course));
     let drivers: Vec<Driver> = SKILLS.map(|skill| Driver::new(&course, skill)).into();
     let traces: Vec<Trace> = (drivers.iter())
@@ -179,7 +199,7 @@ fn audit(name: String, level: Option<u8>, course: Arc<Course>) -> Audit {
     let time = |trace: &Trace| trace.time.map(|time| time as f32 / 100.0);
     let best = time(&traces[2]).unwrap_or(f32::NAN);
     let mut back = Vec::new();
-    for gate in 0..course.checkpoints() {
+    for gate in 0..if whole { course.checkpoints() } else { 0 } {
         back.push([0, 100, 300].map(|after| {
             let mut asked = false;
             let new = trace(fresh.clone(), gold, |run, controls| {
@@ -202,7 +222,7 @@ fn audit(name: String, level: Option<u8>, course: Arc<Course>) -> Audit {
             _ => {}
         }
     });
-    flights.retain(|[from, to]| to - from > 25);
+    flights.retain(|[from, to]| whole && to - from > 25);
     let hands = flights.iter().map(|&[from, to]| {
         let tries = [-127i8, -60, 60, 127].into_iter().flat_map(|steer| {
             let half = u32::midpoint(from, to);
@@ -218,12 +238,19 @@ fn audit(name: String, level: Option<u8>, course: Arc<Course>) -> Audit {
         ((to - from) as f32 / 100.0, tries.fold(-9.0, f32::max))
     });
     let hands = hands.collect();
-    let found = search(&course, &fresh, 2);
+    let meek = Skill {
+        brave: false,
+        ..GOLD
+    };
+    let meek = trace(fresh.clone(), &Driver::new(&course, meek), |_, _| {});
+    let found = search(&course, &fresh, &gold.line, if whole { 2 } else { 0 });
     Audit {
         name,
         level,
         course,
         drivers: traces,
+        aims: gold.line.aims.clone(),
+        meek,
         found,
         back,
         hands,
@@ -240,10 +267,17 @@ fn mean(values: impl Iterator<Item = f32>) -> f32 {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| args.get(i).and_then(|a| a.parse::<u32>().ok());
-    let (seeds, first) = (number(0).unwrap_or(4), number(1).unwrap_or(1));
-    let mut tasks: Vec<(Option<TrackId>, usize)> = (0..SERIES.len()).map(|i| (None, i)).collect();
-    for level in 0..LEVELS {
-        tasks.extend((first..first + seeds).map(|seed| (Some(TrackId { seed, level }), 0)));
+    let levels = args.first().is_some_and(|arg| arg == "levels");
+    let mut tasks: Vec<(Option<TrackId>, usize)> = Vec::new();
+    if levels {
+        let (seeds, first) = (number(1).unwrap_or(20), number(2).unwrap_or(1));
+        for level in 0..LEVELS {
+            tasks.extend((first..first + seeds).map(|seed| (Some(TrackId { seed, level }), 0)));
+        }
+    } else {
+        let (from, to) = (number(0).unwrap_or(1).max(1), number(1).unwrap_or(10));
+        let to = SERIES.len().min(to as usize);
+        tasks.extend((from as usize - 1..to).map(|i| (None, i)));
     }
     let next = AtomicUsize::new(0);
     let done = Mutex::new(Vec::new());
@@ -262,7 +296,7 @@ fn main() {
                         let course = entry.track().check().expect("a track of the series");
                         (entry.name.clone(), None, Arc::new(course))
                     };
-                    let result = audit(name, level, course);
+                    let result = audit(name, level, course, !levels);
                     done.lock().expect("a list").push(result);
                 }
             });
@@ -270,25 +304,22 @@ fn main() {
     });
     let mut done = done.into_inner().expect("a list");
     done.sort_by_key(|audit| (audit.level, audit.name.clone()));
+    if levels {
+        for level in 0..LEVELS {
+            println!("\n# Level {}", level + 1);
+            demands(
+                &done
+                    .iter()
+                    .filter(|a| a.level == Some(level))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        return;
+    }
     for audit in &done {
         row(audit);
     }
-    let of = |level: Option<u8>| done.iter().filter(move |a| a.level == level);
-    println!("\n# The series");
-    report(&of(None).collect::<Vec<_>>());
-    if seeds > 0 {
-        println!("\n# Seeds");
-        report(
-            &done
-                .iter()
-                .filter(|a| a.level.is_some())
-                .collect::<Vec<_>>(),
-        );
-        for level in 0..LEVELS {
-            println!("\n# Level {}", level + 1);
-            demands(&of(Some(level)).collect::<Vec<_>>());
-        }
-    }
+    report(&done.iter().collect::<Vec<_>>());
 }
 
 fn seconds(trace: &Trace) -> f32 {
@@ -462,6 +493,36 @@ fn demands(audits: &[&Audit]) {
                 good.iter()
                     .map(|a| seconds(&a.found.best) / seconds(&a.drivers[2]) - 1.0)
             ),
+    );
+    let pads: Vec<(Side, [Aim; 2])> = good
+        .iter()
+        .flat_map(|a| {
+            let sides = a.course.pads().into_iter().map(|(_, side)| side);
+            let aims = a.aims.iter().copied().zip(a.found.aims.iter().copied());
+            sides
+                .zip(aims)
+                .map(|(side, (gold, search))| (side, [gold, search]))
+        })
+        .collect();
+    for (name, middle) in [("in the middle", true), ("at the side", false)] {
+        let of = pads.iter().filter(|pad| (pad.0 == Side::Middle) == middle);
+        let count = |aim: Aim, who: usize| of.clone().filter(|pad| pad.1[who] == aim).count();
+        println!(
+            "  pads {name}: {}; gold takes {}, keeps down for {}; search takes {}, keeps down for {}",
+            of.clone().count(),
+            count(Aim::Take, 0),
+            count(Aim::Down, 0),
+            count(Aim::Take, 1),
+            count(Aim::Down, 1)
+        );
+    }
+    let worth = good
+        .iter()
+        .map(|a| seconds(&a.meek) - seconds(&a.drivers[2]));
+    println!(
+        "  bravery about pads wins gold {:.2} s; more than 0.1 s on {} tracks",
+        mean(worth.clone()),
+        worth.filter(|&w| w > 0.1).count()
     );
     println!(
         "  of a minute of gold, seconds flat out with still hands: {}",

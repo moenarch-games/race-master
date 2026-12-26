@@ -309,7 +309,7 @@ impl Hud {
     fn tools(&mut self, shown: &Shown, building: &Building, size: Vec2, top: f32) {
         let s = self.scale;
         let builder = building.builder;
-        let (dirt, rails, left) = builder.set();
+        let (surface, rails, left) = builder.set();
         let some = !builder.chosen.is_empty() || builder.prop.is_some();
         let (undo, redo) = builder.draft.history();
         let level = format!("Level {}", builder.level);
@@ -319,10 +319,21 @@ impl Hud {
             "By machine".to_owned()
         };
         let act = Button::Action;
-        let surface = if dirt { "Dirt" } else { "Tarmac" };
-        let side = if left { "Left" } else { "Right" };
+        let loose = surface != Surface::Tarmac;
+        let surface = match surface {
+            Surface::Tarmac => "Tarmac",
+            Surface::Dirt => "Dirt",
+            Surface::Ice => "Ice",
+        };
+        let (side, left) = match builder.pad() {
+            Some(Side::Middle) => ("Pad middle", false),
+            Some(Side::Left) => ("Pad left", true),
+            Some(Side::Right) => ("Pad right", true),
+            None if left => ("Left", true),
+            None => ("Right", false),
+        };
         let mut row: Vec<(String, bool, Button)> = vec![
-            (surface.to_owned(), dirt, act(controls::SURFACE)),
+            (surface.to_owned(), loose, act(controls::SURFACE)),
             ("Rails".to_owned(), rails, act(controls::RAILS)),
             (side.to_owned(), left, act(controls::MIRROR)),
         ];

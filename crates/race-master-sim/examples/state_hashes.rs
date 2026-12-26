@@ -12,7 +12,7 @@ use race_master_sim::piece::Piece;
 use race_master_sim::replay::Attempt;
 use race_master_sim::run::Run;
 use race_master_sim::surface::Surface;
-use race_master_sim::track::{Placed, Spot, Track};
+use race_master_sim::track::{Placed, Side, Spot, Track};
 use std::sync::Arc;
 
 fn main() {
@@ -65,6 +65,7 @@ fn lay(draft: &mut Draft, id: &str, rails: bool) {
             .map_or(start, |&end| track.parts[end].exit()),
         surface: Surface::Tarmac,
         rails,
+        pad: Side::Middle,
     };
     let edit = Edit::Road {
         take: Vec::new(),

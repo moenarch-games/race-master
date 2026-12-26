@@ -115,6 +115,17 @@ impl Spot {
     }
 }
 
+/// Where across the road a pad lies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// In everybody's way.
+    #[default]
+    Middle,
+    /// At an edge: whoever wants it has to go there.
+    Left,
+    Right,
+}
+
 /// A piece on the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Placed {
@@ -123,6 +134,25 @@ pub struct Placed {
     pub at: Spot,
     pub surface: Surface,
     pub rails: bool,
+    /// Where its pads lie, if it has any.
+    pub pad: Side,
+}
+
+/// A pad on a road: from and to in metres along it, and its middle and half its width across.
+#[derive(Clone, Copy, Debug)]
+pub struct Push {
+    pub from: f32,
+    pub to: f32,
+    pub middle: f32,
+    pub half: f32,
+}
+
+impl Push {
+    /// Whether a wheel `side` metres to the right of the road's middle stands on it.
+    #[must_use]
+    pub fn under(&self, side: f32) -> bool {
+        (side - self.middle).abs() <= self.half
+    }
 }
 
 impl Placed {
@@ -137,6 +167,27 @@ impl Placed {
         let piece = self.piece();
         let [right, up, ahead] = piece.exit;
         self.at.step(right, up, ahead, piece.turn)
+    }
+
+    /// Its pads, in metres along the piece.
+    pub fn pads(&self) -> impl Iterator<Item = Push> {
+        /// Free road between a pad at the side and the edge.
+        const EDGE: f32 = 0.2;
+        let side = self.pad;
+        let piece = self.piece();
+        piece.pads.iter().map(move |pad| {
+            let off = piece.at(pad.from).half - pad.half - EDGE;
+            Push {
+                from: pad.from,
+                to: pad.to,
+                middle: match side {
+                    Side::Middle => 0.0,
+                    Side::Left => -off,
+                    Side::Right => off,
+                },
+                half: pad.half,
+            }
+        })
     }
 
     /// The cells it fills: each cell's middle in half cells, and its levels from and to.
@@ -288,7 +339,7 @@ pub enum Fault {
     Loose(usize),
     TooLow(usize),
     TooHigh(usize),
-    /// The piece does not exist in this surface or with rails.
+    /// The piece does not exist in this surface, with rails or with a pad at the side.
     NoSuchKind(usize),
     /// It lies between the cells of the grid.
     Askew(usize),
@@ -381,6 +432,19 @@ pub struct Gate {
 }
 
 impl Course {
+    /// Every pad on the way, in metres along it, and where across.
+    #[must_use]
+    pub fn pads(&self) -> Vec<(Push, Side)> {
+        let parts = self.parts.iter().zip(&self.begins);
+        let pads = parts.flat_map(|(part, begin)| {
+            part.pads().map(move |pad| {
+                let (from, to) = (begin + pad.from, begin + pad.to);
+                (Push { from, to, ..pad }, part.pad)
+            })
+        });
+        pads.collect()
+    }
+
     fn new(parts: Vec<Placed>) -> Self {
         let mut begins = Vec::with_capacity(parts.len());
         let mut gates = Vec::new();
@@ -466,7 +530,9 @@ impl Track {
         }
         for (i, part) in self.parts.iter().enumerate() {
             let piece = part.piece();
-            if part.surface == Surface::Dirt && !piece.dirt || part.rails && !piece.rails {
+            let loose = part.surface != Surface::Tarmac && !piece.dirt;
+            let aside = part.pad != Side::Middle && piece.pads.is_empty();
+            if loose || aside || part.rails && !piece.rails {
                 faults.push(Fault::NoSuchKind(i));
             }
             if part.cells().any(|(_, low, _)| low < LOWEST - 1) {
@@ -756,6 +822,28 @@ fn bytes_of(text: &str) -> Result<Vec<u8>, Unread> {
     }
 }
 
+/// Dirt, rails, ice, and a pad at the left or right, each a bit of the second byte of a piece. Bits 2
+/// to 4 say where it stands. Ice and the sides came later: before, their bits were always 0.
+const DIRT: u8 = 1;
+const RAILS: u8 = 1 << 1;
+const ICE: u8 = 1 << 5;
+const PAD_LEFT: u8 = 1 << 6;
+const PAD_RIGHT: u8 = 1 << 7;
+
+fn kind_of(part: &Placed) -> u8 {
+    let surface = match part.surface {
+        Surface::Tarmac => 0,
+        Surface::Dirt => DIRT,
+        Surface::Ice => ICE,
+    };
+    let pad = match part.pad {
+        Side::Middle => 0,
+        Side::Left => PAD_LEFT,
+        Side::Right => PAD_RIGHT,
+    };
+    surface | pad | if part.rails { RAILS } else { 0 }
+}
+
 /// A piece that follows the one before it needs no place, so that most take one byte: its number,
 /// and whether a second byte with its kind (and its place, if it stands apart) comes.
 fn road_text(parts: &[Placed]) -> String {
@@ -763,7 +851,7 @@ fn road_text(parts: &[Placed]) -> String {
     let mut follows = ORIGIN;
     let mut kind = 0;
     for part in parts {
-        let now = u8::from(part.surface == Surface::Dirt) | u8::from(part.rails) << 1;
+        let now = kind_of(part);
         let apart = part.at != follows;
         let more = apart || now != kind;
         bytes.push(part.piece | u8::from(more) << 7);
@@ -798,7 +886,10 @@ fn read_road(bytes: Vec<u8>) -> Result<Vec<Placed>, Unread> {
         let mut at = parts.last().map_or(ORIGIN, Placed::exit);
         if first & 128 != 0 {
             let second = bytes.next().ok_or(Unread::Damaged)?;
-            kind = second & 3;
+            kind = second & (DIRT | RAILS | ICE | PAD_LEFT | PAD_RIGHT);
+            if kind & (DIRT | ICE) == DIRT | ICE || kind & PAD_LEFT != 0 && kind & PAD_RIGHT != 0 {
+                return Err(Unread::Newer);
+            }
             if second & 4 != 0 {
                 let mut value = || {
                     let mut byte = || bytes.next().ok_or(Unread::Damaged);
@@ -815,12 +906,17 @@ fn read_road(bytes: Vec<u8>) -> Result<Vec<Placed>, Unread> {
         parts.push(Placed {
             piece,
             at,
-            surface: if kind & 1 != 0 {
-                Surface::Dirt
-            } else {
-                Surface::Tarmac
+            surface: match kind & (DIRT | ICE) {
+                DIRT => Surface::Dirt,
+                ICE => Surface::Ice,
+                _ => Surface::Tarmac,
             },
-            rails: kind & 2 != 0,
+            rails: kind & RAILS != 0,
+            pad: match kind & (PAD_LEFT | PAD_RIGHT) {
+                PAD_LEFT => Side::Left,
+                PAD_RIGHT => Side::Right,
+                _ => Side::Middle,
+            },
         });
     }
     Ok(parts)
@@ -855,6 +951,8 @@ pub struct Builder {
     pub next: Spot,
     pub surface: Surface,
     pub rails: bool,
+    /// Where the pads of what comes lie.
+    pub pad: Side,
 }
 
 impl Builder {
@@ -868,6 +966,7 @@ impl Builder {
             },
             surface: Surface::Tarmac,
             rails: false,
+            pad: Side::Middle,
         }
     }
 
@@ -894,6 +993,11 @@ impl Builder {
                 Surface::Tarmac
             },
             rails: self.rails && piece.rails,
+            pad: if piece.pads.is_empty() {
+                Side::Middle
+            } else {
+                self.pad
+            },
         };
         self.next = part.exit();
         self.track.parts.push(part);
@@ -1090,6 +1194,7 @@ mod tests {
                     },
                     surface: Surface::Tarmac,
                     rails: false,
+                    pad: Side::Middle,
                 };
                 let out = part.frame(a.at(a.length));
                 for b in PIECES.iter().filter(|b| b.enters == a.leaves) {

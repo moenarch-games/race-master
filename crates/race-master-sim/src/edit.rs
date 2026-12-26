@@ -10,7 +10,7 @@
 use crate::piece::{PIECES, Piece};
 use crate::surface::Surface;
 use crate::track::{
-    FARTHEST, Fault, MOST_PIECES, MOST_PROPS, PROP_STEP, PROPS, Placed, Prop, Spot, Track,
+    FARTHEST, Fault, MOST_PIECES, MOST_PROPS, PROP_STEP, PROPS, Placed, Prop, Side, Spot, Track,
 };
 
 /// What is done to a track.
@@ -245,7 +245,7 @@ impl Draft {
     }
 }
 
-/// `part` in a kind that exists: no dirt and no rails where the piece has none.
+/// `part` in a kind that exists: no dirt, no rails and no pad at the side where the piece has none.
 #[must_use]
 pub fn fitting(mut part: Placed) -> Placed {
     if let Some(piece) = PIECES.get(usize::from(part.piece)) {
@@ -253,6 +253,9 @@ pub fn fitting(mut part: Placed) -> Placed {
             part.surface = Surface::Tarmac;
         }
         part.rails &= piece.rails;
+        if piece.pads.is_empty() {
+            part.pad = Side::Middle;
+        }
     }
     part
 }
@@ -352,6 +355,7 @@ mod tests {
             at,
             surface: Surface::Dirt,
             rails: true,
+            pad: Side::Middle,
         }
     }
 
@@ -379,12 +383,9 @@ mod tests {
             let piece = |chance: &mut Chance, at| Placed {
                 piece: chance.below(PIECES.len()) as u8,
                 at,
-                surface: if chance.happens(0.5) {
-                    Surface::Dirt
-                } else {
-                    Surface::Tarmac
-                },
+                surface: Surface::ALL[chance.below(3)],
                 rails: chance.happens(0.5),
+                pad: [Side::Middle, Side::Left, Side::Right][chance.below(3)],
             };
             let edit = match chance.below(6) {
                 0 | 1 => {

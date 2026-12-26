@@ -101,7 +101,7 @@ pub const BUILDING: [Action; 31] = [
     (MIRROR, "The other way round", &["KeyX"], &[]),
     (RAISE, "Higher", &["KeyR"], &[12]),
     (LOWER, "Lower", &["KeyF"], &[13]),
-    (SURFACE, "Tarmac or dirt", &["KeyT"], &[]),
+    (SURFACE, "Tarmac, dirt or ice", &["KeyT"], &[]),
     (RAILS, "Rails", &["KeyG"], &[]),
     (REMOVE, "Take out", &["Delete"], &[]),
     (COPY, "Copy", &["KeyC"], &[]),

@@ -8,6 +8,9 @@ pub enum Surface {
     Tarmac,
     /// Loose: about half the grip, and it goes on holding a car that slides.
     Dirt,
+    /// Rolls as freely as anything and hardly turns or brakes: whatever is to be done on it has to be
+    /// begun before it.
+    Ice,
 }
 
 /// How a surface grips a tyre.
@@ -26,13 +29,14 @@ pub struct Grip {
 }
 
 impl Surface {
-    pub const ALL: [Self; 2] = [Self::Tarmac, Self::Dirt];
+    pub const ALL: [Self; 3] = [Self::Tarmac, Self::Dirt, Self::Ice];
 
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Tarmac => "tarmac",
             Self::Dirt => "dirt",
+            Self::Ice => "ice",
         }
     }
 
@@ -52,6 +56,13 @@ impl Surface {
                 peak_ratio: 0.26,
                 peak_angle: 0.32,
                 rolling: 0.022,
+            },
+            Self::Ice => Grip {
+                mu: 0.60,
+                slide: 0.94,
+                peak_ratio: 0.20,
+                peak_angle: 0.24,
+                rolling: 0.004,
             },
         }
     }

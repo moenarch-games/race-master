@@ -9,7 +9,7 @@ use crate::car::{Car, Controls, Motion, build};
 use crate::math::{Vector, between};
 use crate::piece::Role;
 use crate::surface::Surface;
-use crate::track::Course;
+use crate::track::{Course, Push, Side};
 
 /// Metres between the places of a line.
 pub const SPACING: f32 = 2.0;
@@ -25,6 +25,20 @@ pub struct Skill {
     pub width: f32,
     /// Fastest they dare (m/s).
     pub most: f32,
+    /// Whether they leave their way for a pad at the side, or keep the wheels down over a crest for
+    /// one behind it, where that is worth it.
+    pub brave: bool,
+}
+
+/// What somebody does about a pad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// Drives as if it were not there.
+    Pass,
+    /// Goes over it, straight.
+    Take,
+    /// The same, and slowly enough over what lies before it to stay on the road.
+    Down,
 }
 
 /// From the slowest to the fastest: the ghosts and the medals.
@@ -34,18 +48,21 @@ pub const SKILLS: [Skill; 3] = [
         grip: 0.42,
         width: 0.3,
         most: 44.0,
+        brave: false,
     },
     Skill {
         name: "Silver",
         grip: 0.62,
         width: 0.6,
         most: 58.0,
+        brave: false,
     },
     Skill {
         name: "Gold",
         grip: 0.82,
         width: 0.8,
         most: 100.0,
+        brave: true,
     },
 ];
 
@@ -67,27 +84,62 @@ pub struct Place {
     pub expected: f32,
     paved: bool,
     mu: f32,
-    /// On a pad, or just off one.
+    /// On a pad that the line crosses as it wants to be crossed, or just off one.
     pushed: bool,
+    /// The car has to stay on the road here, for the pad that comes.
+    stays: bool,
 }
 
 /// See the module.
 #[derive(Clone, Debug)]
 pub struct Line {
     pub places: Vec<Place>,
+    /// What it does about each pad of the course.
+    pub aims: Vec<Aim>,
 }
+
+/// Off the middle of a pad a line may go this far, and it goes straight from here before it on (m).
+const ON_PAD: f32 = 1.0;
+const BEFORE_PAD: f32 = 8.0;
+/// A pad at the side has to be worth this much (seconds): less is not sure.
+const WORTH: f32 = 0.05;
 
 impl Line {
     /// The line of `skill` over `course`, for a car that comes to its start at `speed`.
     #[must_use]
     pub fn new(course: &Course, skill: &Skill, speed: f32) -> Self {
-        Self::varied(course, &|_| *skill, speed)
+        let pads = course.pads();
+        let aims = pads.iter().map(|&(_, side)| match side {
+            Side::Middle => Aim::Take,
+            Side::Left | Side::Right => Aim::Pass,
+        });
+        let mut aims: Vec<Aim> = aims.collect();
+        let mut best = Self::varied(course, &|_| *skill, &aims, speed);
+        if !skill.brave {
+            return best;
+        }
+        for i in 0..pads.len() {
+            for aim in [Aim::Take, Aim::Down, Aim::Pass] {
+                let before = std::mem::replace(&mut aims[i], aim);
+                if aim == before {
+                    continue;
+                }
+                let line = Self::varied(course, &|_| *skill, &aims, speed);
+                if line.too_slow().is_none() && line.time() + WORTH < best.time() {
+                    best = line;
+                } else {
+                    aims[i] = before;
+                }
+            }
+        }
+        best
     }
 
     /// The line of somebody who drives as well as `skill` says at each metre along the course: how a
     /// search tries a braver or a more careful way through one place.
     #[must_use]
-    pub fn varied(course: &Course, skill: &dyn Fn(f32) -> Skill, speed: f32) -> Self {
+    pub fn varied(course: &Course, skill: &dyn Fn(f32) -> Skill, aims: &[Aim], speed: f32) -> Self {
+        let pads = course.pads();
         let count = (course.length / SPACING) as usize + 1;
         let mut places = Vec::with_capacity(count);
         // Between which offsets the car's middle may be.
@@ -100,10 +152,6 @@ impl Line {
             let part = &course.parts[index];
             let piece = part.piece();
             let mut most = ((frame.half - 1.25) * skill.width).max(0.0);
-            let near = |pad: &&crate::piece::Pad| (pad.from - 10.0..pad.to + 2.0).contains(&inside);
-            if let Some(pad) = piece.pads.iter().find(near) {
-                most = most.min((pad.half - 0.6).max(0.2));
-            }
             // Where the road turns over to a bank, its edges rise and fall under a car.
             let lean = |along: f32| course.at(along.clamp(0.0, course.length)).right().1;
             let turns = (lean(along + 8.0) - lean(along - 8.0)).abs();
@@ -132,6 +180,16 @@ impl Line {
                 let hard = if sides[0] > -most { sides[0] } else { sides[1] };
                 sides = [hard; 2];
             }
+            let near = pads.iter().zip(aims).find(|((pad, _), aim)| {
+                **aim != Aim::Pass && (pad.from - BEFORE_PAD..pad.to + 2.0).contains(&along)
+            });
+            if let Some(((pad, _), _)) = near {
+                sides = [pad.middle - ON_PAD, pad.middle + ON_PAD];
+            }
+            // How far back a crest can throw a car over the pad.
+            let stays = pads.iter().zip(aims).any(|((pad, _), aim)| {
+                *aim == Aim::Down && (pad.from - 160.0..pad.from).contains(&along)
+            });
             room.push(sides);
             places.push(Place {
                 at: frame.at,
@@ -144,30 +202,37 @@ impl Line {
                 least: 0.0,
                 expected: 0.0,
                 paved: piece.paved(inside),
-                // On dirt everybody leaves a little more.
+                // On loose ground and ice everybody leaves a little more.
                 mu: part.surface.grip().mu
-                    * if part.surface == Surface::Dirt {
+                    * if part.surface != Surface::Tarmac {
                         0.8
                     } else {
                         1.0
                     },
                 pushed: false,
+                stays,
             });
         }
-        // A pad pushes on for a while.
-        let push = (build::BOOST_TIME * 60.0 / SPACING) as usize;
-        for (index, part) in course.parts.iter().enumerate() {
-            for pad in &part.piece().pads {
-                let from = ((course.begins[index] + pad.from) / SPACING) as usize;
-                let to = ((course.begins[index] + pad.to) / SPACING) as usize + push;
-                for place in places.iter_mut().take(to).skip(from) {
-                    place.pushed = true;
-                }
-            }
-        }
-        let mut line = Self { places };
+        let mut line = Self {
+            places,
+            aims: aims.to_vec(),
+        };
         line.smooth(&room);
         line.bends();
+        // A pad pushes on for a while.
+        let push = (build::BOOST_TIME * 60.0 / SPACING) as usize;
+        for (pad, _) in &pads {
+            let (from, to) = ((pad.from / SPACING) as usize, (pad.to / SPACING) as usize);
+            let caught = (from..to.min(line.places.len())).find(|&i| line.meets(i, pad));
+            for place in line
+                .places
+                .iter_mut()
+                .take(to + push)
+                .skip(caught.unwrap_or(to + push))
+            {
+                place.pushed = true;
+            }
+        }
         line.limits(&skills);
         line.expect(speed);
         line
@@ -209,6 +274,16 @@ impl Line {
         }
     }
 
+    /// Whether a car on the line at `i` meets `pad` as the pad wants it, with something to spare.
+    fn meets(&self, i: usize, pad: &Push) -> bool {
+        const TRACK: f32 = build::TRACK;
+        let place = &self.places[i];
+        // The line's way out of the road's own: by how much the offset grows along it.
+        let next = &self.places[(i + 1).min(self.places.len() - 1)];
+        let askew = (next.offset - place.offset) / SPACING;
+        pad.under(place.offset - TRACK) && pad.under(place.offset + TRACK) && askew.abs() < 0.10
+    }
+
     /// The way the line goes at `i`.
     fn ahead(&self, i: usize) -> Vector {
         let i = i.min(self.places.len() - 2);
@@ -238,8 +313,14 @@ impl Line {
             if let Some(gap) = gap {
                 let lip = gap - 1;
                 let speeds = || (10..100).map(|v| v as f32);
-                let least = speeds().find(|&v| self.lands(lip, v)).unwrap_or(90.0) + 2.0;
-                let most = speeds().rev().find(|&v| self.lands(lip, v)).unwrap_or(90.0);
+                let least = speeds()
+                    .find(|&v| self.lands(lip, v).is_some())
+                    .unwrap_or(90.0)
+                    + 2.0;
+                let most = speeds()
+                    .rev()
+                    .find(|&v| self.lands(lip, v).is_some())
+                    .unwrap_or(90.0);
                 let place = &mut self.places[i];
                 place.least = least;
                 place.most = most.max(least);
@@ -250,7 +331,8 @@ impl Line {
                 let holds = aside(v) <= skill.grip * place.mu * press(v);
                 // Harder than this the car sits down on its belly.
                 let holds = holds && press(v) < 240.0;
-                if holds && press(v) > 0.5 || press(v) <= 0.5 && self.lands(i, v) {
+                let flies = press(v) <= 0.5 && !place.stays;
+                if holds && press(v) > 0.5 || flies && self.lands(i, v).is_some() {
                     break;
                 }
                 v *= 0.97;
@@ -297,14 +379,14 @@ impl Line {
         }
     }
 
-    /// Whether a car that leaves the road at `i` with `speed` comes down on a road that goes on
-    /// straight.
-    fn lands(&self, i: usize, speed: f32) -> bool {
+    /// Where a car that leaves the road at `i` with `speed` comes down, if that is on a road that goes
+    /// on straight.
+    fn lands(&self, i: usize, speed: f32) -> Option<usize> {
         const DT: f32 = 0.05;
         // Off a banked road and onto one it would come down askew.
         let level = |place: &Place| place.right.1.abs() < 0.12;
         if !level(&self.places[i]) {
-            return false;
+            return None;
         }
         let mut at = self.places[i].at;
         let mut velocity = self.ahead(i) * speed;
@@ -324,7 +406,7 @@ impl Line {
             let place = &self.places[under];
             let off = at - place.at;
             if off.dot(place.right).abs() > 2.5 {
-                return false;
+                return None;
             }
             if !place.paved {
                 over_nothing = true;
@@ -332,35 +414,48 @@ impl Line {
             }
             if std::mem::take(&mut over_nothing) && off.dot(place.up) < 0.1 {
                 // Against the edge on the other side.
-                return false;
+                return None;
             }
             if off.dot(place.up) < 0.0 {
                 // Beyond the end there is no road.
                 if under + 1 == self.places.len() {
-                    return false;
+                    return None;
                 }
                 if velocity.unit().dot(place.up) < -0.42 {
-                    return false;
+                    return None;
                 }
                 let clear = under + (speed * 0.8 / SPACING) as usize;
                 let clear = &self.places[under..clear.min(self.places.len())];
                 let beside = self.places[i].offset;
-                return clear.iter().all(|p| {
+                let clear = clear.iter().all(|p| {
                     let ahead = (p.offset - beside).abs() < 1.0;
                     p.paved && level(p) && ahead && (p.bend * speed * speed).abs() < 9.0
                 });
+                return clear.then_some(under);
             }
         }
-        false
+        None
     }
 
     /// How fast a car gets along the line.
     fn expect(&mut self, speed: f32) {
         let mut v = speed;
+        // It is in the air up to here: no engine, no pad.
+        let mut down = 0;
+        // It flew over the pad whose push would be felt here.
+        let mut missed = false;
         for i in 0..self.places.len() {
             let slope = self.ahead(i).1;
+            let place = self.places[i];
+            let crest =
+                place.paved && v * v * (place.lift + build::DOWNFORCE) + G * place.up.1 < 0.0;
+            if i >= down && crest {
+                down = self.lands(i, v).unwrap_or(0);
+            }
             let place = &mut self.places[i];
-            let push = if place.paved {
+            missed = place.pushed && (missed || i < down);
+            place.pushed &= !missed;
+            let push = if place.paved && i >= down {
                 let boost = if place.pushed { build::BOOST } else { 0.0 };
                 (place.mu * 9.0).min(build::PUSH.min(build::POWER / v.max(1.0))) * 0.95 + boost
             } else {

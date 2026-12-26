@@ -75,9 +75,12 @@ pub mod build {
     /// By the square of the speed (1/m): drag, and what presses the car onto the road.
     pub const DRAG: f32 = 0.000_66;
     pub const DOWNFORCE: f32 = 0.0033;
-    /// A pad's push (m/s²) and how long it lasts after the last wheel left it (seconds).
+    /// A pad's push (m/s²) and how long it lasts after the car left it (seconds). It catches a car
+    /// with both wheels of an axle on it that goes and points along the road, to within an angle
+    /// (its cosine).
     pub const BOOST: f32 = 24.0;
     pub const BOOST_TIME: f32 = 0.35;
+    pub const STRAIGHT: f32 = 0.990;
 
     /// Where a wheel stands: 0 front left, 1 front right, 2 rear left, 3 rear right.
     #[must_use]
@@ -92,7 +95,7 @@ pub mod build {
 }
 use build::{
     AXLE, BACKWARDS, BLOCKS, BOOST, BOOST_TIME, BRAKES, DOWNFORCE, DRAG, LOCK, MASS, POWER, PUSH,
-    WHEEL_RADIUS, hub,
+    STRAIGHT, WHEEL_RADIUS, hub,
 };
 
 /// The wheel's way up from rest and down from it. The spring carries the car by the second.
@@ -244,6 +247,8 @@ pub struct Car {
     pub steer: f32,
     /// Seconds a pad still pushes.
     pub boost: f32,
+    /// What the pad under the car makes of it.
+    pub pad: Pad,
     pub throttle: f32,
     pub braking: bool,
     /// Metres along the course where a wheel last stood.
@@ -252,6 +257,20 @@ pub struct Car {
     pub blow: f32,
     /// Whether the body scraped along something.
     pub scraping: bool,
+}
+
+/// How a car stands to a pad.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pad {
+    /// There is none under any wheel.
+    #[default]
+    None,
+    /// Only the wheels of one side are on it.
+    Beside,
+    /// It is on it, but does not go straight.
+    Askew,
+    /// It pushes.
+    Caught,
 }
 
 /// A wheel's place on the road in one step.
@@ -264,6 +283,7 @@ struct Strut {
     surface: Surface,
     contact: Vector,
     normal: Vector,
+    road: Vector,
     forward: Vector,
     sideways: Vector,
     /// The body's speed over the road along and across the wheel.
@@ -298,6 +318,7 @@ impl Car {
             hand: 0.0,
             steer: 0.0,
             boost: 0.0,
+            pad: Pad::None,
             throttle: 0.0,
             braking: false,
             along,
@@ -339,6 +360,7 @@ impl Car {
             hand: 0.0,
             steer: 0.0,
             boost: 0.0,
+            pad: Pad::None,
             throttle: 0.0,
             braking: false,
             along,
@@ -423,7 +445,8 @@ impl Car {
         }
         self.hold(&motion, controls, &struts, dt);
 
-        self.boost = if struts.iter().any(|strut| strut.boost) {
+        self.pad = meets(&struts, &motion);
+        self.boost = if self.pad == Pad::Caught {
             BOOST_TIME
         } else {
             (self.boost - dt).max(0.0)
@@ -568,6 +591,7 @@ impl Car {
             surface: touch.surface,
             contact: touch.point,
             normal: touch.normal,
+            road: touch.ahead,
             forward,
             sideways,
             along: speed.dot(forward),
@@ -788,6 +812,24 @@ impl Car {
             own.1 / inertia.1,
             own.2 / inertia.2,
         ))
+    }
+}
+
+/// How a car on these struts meets the pad under it.
+fn meets(struts: &[Strut; 4], motion: &Motion) -> Pad {
+    if !struts.iter().any(|strut| strut.boost) {
+        return Pad::None;
+    }
+    let axle = struts.chunks(2).find(|axle| axle.iter().all(|s| s.boost));
+    let Some(axle) = axle else {
+        return Pad::Beside;
+    };
+    let road = axle[0].road;
+    let straight = |way: Vector| way.dot(road) >= STRAIGHT;
+    if straight(motion.velocity.unit()) && straight(motion.ahead()) {
+        Pad::Caught
+    } else {
+        Pad::Askew
     }
 }
 
