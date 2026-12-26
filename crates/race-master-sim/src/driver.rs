@@ -81,11 +81,19 @@ impl Line {
     /// The line of `skill` over `course`, for a car that comes to its start at `speed`.
     #[must_use]
     pub fn new(course: &Course, skill: &Skill, speed: f32) -> Self {
+        Self::varied(course, &|_| *skill, speed)
+    }
+
+    /// The line of somebody who drives as well as `skill` says at each metre along the course: how a
+    /// search tries a braver or a more careful way through one place.
+    #[must_use]
+    pub fn varied(course: &Course, skill: &dyn Fn(f32) -> Skill, speed: f32) -> Self {
         let count = (course.length / SPACING) as usize + 1;
         let mut places = Vec::with_capacity(count);
         // Between which offsets the car's middle may be.
         let mut room = Vec::with_capacity(count);
-        for i in 0..count {
+        let skills: Vec<Skill> = (0..count).map(|i| skill(i as f32 * SPACING)).collect();
+        for (i, skill) in skills.iter().enumerate() {
             let along = i as f32 * SPACING;
             let frame = course.at(along);
             let (index, inside) = course.find(along);
@@ -160,7 +168,7 @@ impl Line {
         let mut line = Self { places };
         line.smooth(&room);
         line.bends();
-        line.limits(skill);
+        line.limits(&skills);
         line.expect(speed);
         line
     }
@@ -207,10 +215,10 @@ impl Line {
         (self.places[i + 1].at - self.places[i].at).unit()
     }
 
-    fn limits(&mut self, skill: &Skill) {
+    fn limits(&mut self, skills: &[Skill]) {
         let count = self.places.len();
         for i in 0..count {
-            let place = self.places[i];
+            let (place, skill) = (self.places[i], skills[i]);
             if !place.paved {
                 continue;
             }
@@ -260,7 +268,7 @@ impl Line {
             let v = next.most;
             let press = v * v * (here.lift + build::DOWNFORCE) + G * here.up.1;
             let held = v * v * here.bend.abs();
-            let grip = here.mu * press.max(0.0) * skill.grip;
+            let grip = here.mu * press.max(0.0) * skills[i].grip;
             let left = (grip * grip - held * held).max(0.0).sqrt();
             // Just down from a jump the wheels still dance.
             let down = self.places[i.saturating_sub(12)..i]
@@ -282,7 +290,7 @@ impl Line {
         // Nobody dares more than they dare, but for what cannot be done slower.
         // After it they slow down again, on the road and not on the ramp.
         let mut dared: f32 = 0.0;
-        for place in &mut self.places {
+        for (place, skill) in self.places.iter_mut().zip(skills) {
             let slower = if place.paved { dared - 0.6 } else { dared };
             dared = skill.most.max(place.least + 2.0).max(slower);
             place.most = place.most.min(dared);
