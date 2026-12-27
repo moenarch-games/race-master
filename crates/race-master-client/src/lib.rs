@@ -30,6 +30,7 @@ mod shelf;
 mod stage;
 mod store;
 mod texture;
+mod tours;
 mod ui;
 #[cfg(target_arch = "wasm32")]
 mod web;

@@ -11,7 +11,7 @@ use crate::prepare::{Ready, Wanted};
 use crate::share;
 use crate::stage::{Coast, Overlay};
 use race_master_sim::medals::{Reference, Trial};
-use race_master_sim::replay::Recording;
+use race_master_sim::replay::{Recording, clock};
 use race_master_sim::track::Track;
 use render_engine::glam::{Vec2, Vec3};
 use web_time::Instant;
@@ -293,6 +293,7 @@ impl Game {
                     self.build_this();
                 }
             }
+            Button::Challenge => self.challenge(),
             Button::OpenFile => {
                 if let Some(said) = exchange::open() {
                     self.say(said);
@@ -397,7 +398,7 @@ impl Game {
             return;
         };
         let run = entry.best(track.fingerprint());
-        let text = share::file(&entry.name, &track, run.as_ref());
+        let text = share::file(&entry.name, &track, run.as_ref(), false);
         let said = exchange::save(&share::file_name(&entry.name), &text);
         self.say(said.unwrap_or_else(|why| why));
     }
@@ -429,7 +430,7 @@ impl Game {
             self.say("No driver comes through: drive it to the finish yourself, then send it");
             return;
         };
-        let link = share::link(&page(), &builder.name, builder.track(), run.as_ref());
+        let link = share::link(&page(), &builder.name, builder.track(), run.as_ref(), false);
         // Nobody but the builder is known to have come through: the run is the proof.
         if medals.from == Reference::Builder && !link.run {
             self.say("Your run is too long for a link, and only it shows the way: send the file");
@@ -446,6 +447,27 @@ impl Game {
         };
         self.link = Some(link.address);
         self.say(said);
+    }
+
+    /// Copies a link that challenges whoever opens it to beat the player's best run here. A run that
+    /// is too long for a link goes into a file.
+    pub(super) fn challenge(&mut self) {
+        let (Some(run), Some(ready)) = (self.best_run(), &self.ready) else {
+            self.say("Come to the finish first: a challenge carries your best run");
+            return;
+        };
+        let time = clock(run.time);
+        let link = share::link(&page(), &ready.name, &ready.track, Some(&run), true);
+        let said = if link.run {
+            self.link = Some(link.address.clone());
+            let copied = exchange::copy(&link.address);
+            copied.map(|()| format!("The link is copied: who opens it drives against your {time}"))
+        } else {
+            let text = share::file(&ready.name, &ready.track, Some(&run), true);
+            let saved = exchange::save(&share::file_name(&ready.name), &text);
+            saved.map(|said| format!("Too long for a link, so it is a file. {said}"))
+        };
+        self.say(said.unwrap_or_else(|why| why));
     }
 
     /// Takes what came in as a file, a link or a text.

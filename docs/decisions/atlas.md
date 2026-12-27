@@ -64,6 +64,24 @@ are listed as open.
   what players build. *Recommended:* once good tracks were sent around for a while, replace some of the ten
   by built ones.
 
+### What to drive next
+
+- **Is anything ever locked?** Now: in the menu, yes. The ten tracks are three tours, and a medal on every track
+  of one, bronze is enough, opens the next. An option opens everything from the start, and a link or an address
+  opens any track always. Seeds, the track of the day, challenges and building are never locked.
+  *Recommended:* keep the tours closed at first: the order is the order in which the tracks teach. If the owner
+  dislikes locks, turn the option's default round; nothing else changes.
+- **What is a tour's own time?** Now: the sum of the best times on its tracks, driven whenever one likes, against
+  the sums of the drivers' times. A strong track makes up for a weak one. *Recommended:* keep; all tracks in
+  one go without starting over is a harder thing to ask, for later.
+- **What is the track of the day?** Now: a generated track with the date (UTC) as its seed, one level up as the
+  week goes on, storms at the weekend. One can go back to a day by its address. Only the days with a medal are
+  counted, no unbroken rows of them, so that nobody loses anything by staying away. *Recommended:* keep.
+- **What does a challenge ask for?** Now: to be faster than the run it carries, by a hundredth at least, with any
+  number of tries. A better time from before counts. It is counted won or not in the player's own browser, and
+  the sender only learns of it if a run is sent back. No names go with it. *Recommended:* keep until times
+  have a server; then the link is short and the sender sees who came through.
+
 ### Building
 
 - **How are pieces placed?** Now: the next piece offers itself at the open end and one key lays it, so a road

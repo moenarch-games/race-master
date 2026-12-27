@@ -12,7 +12,9 @@ use crate::camera::{Camera, Mount, Subject, View};
 use crate::controls::{self, Controls};
 use crate::effects::Effects;
 use crate::gpu::Gpu;
-use crate::hud::{self, Building, Button, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab};
+use crate::hud::{
+    self, Building, Button, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab, Today, TourRow,
+};
 use crate::kit::SKINS;
 use crate::models::{self, vec3};
 use crate::prepare::{Nothing, Preparing, Ready, Wanted};
@@ -21,14 +23,15 @@ use crate::settings::{Setting, Settings};
 use crate::shelf::{self, Shelf};
 use crate::stage::{Coast, Coat, SUN, Shown, Stage};
 use crate::store::{self, Kept};
+use crate::tours::{self, Log, Standing};
 use race_master_sim::car::{Controls as Pedals, Landing, Pad};
 use race_master_sim::driver::{Driver, SKILLS};
 use race_master_sim::generate::{LEVELS, TrackId};
 use race_master_sim::medals::{Medals, Reference};
 use race_master_sim::piece::Role;
-use race_master_sim::replay::{Recording, Refusal};
+use race_master_sim::replay::{Recording, Refusal, clock};
 use race_master_sim::run::{Event, Run};
-use race_master_sim::series::SERIES;
+use race_master_sim::series::{SERIES, TOURS, Tour};
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{Placed, Spot, Track};
 use race_master_sim::{TICK, TICKS};
@@ -50,7 +53,7 @@ const SPLIT: f32 = 2.6;
 /// How the program was asked to start.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
-    /// Which track; the first of the series otherwise.
+    /// Which track; the first of the series without a medal otherwise.
     pub wanted: Option<Wanted>,
     /// The machine driver of this skill holds the wheel.
     pub driven_by: Option<usize>,
@@ -71,6 +74,8 @@ impl Options {
         let level = number("level").map(|level| level.clamp(1, u32::from(LEVELS)) as u8 - 1);
         let text = value("sent").map(Wanted::Sent);
         let own = value("own").and_then(|id| id.parse().ok().map(Wanted::Own));
+        let day = value("day").and_then(|day| tours::read_day(&day));
+        let day = day.map(Wanted::Day);
         let seed = number("seed").or_else(|| level.map(|_| crate::any_seed()));
         let seed = seed.map(|seed| {
             let level = level.unwrap_or(2);
@@ -86,7 +91,7 @@ impl Options {
                 .position(|s| named(&s))
         });
         Self {
-            wanted: text.or(own).or(seed).or(series.map(Wanted::Series)),
+            wanted: text.or(own).or(day).or(seed).or(series.map(Wanted::Series)),
             driven_by: skill,
             mount: value("view").and_then(|name| Mount::named(&name)),
             catch_up: value("catchup").and_then(|most| most.parse().ok()),
@@ -172,6 +177,10 @@ pub struct Game {
     tools: Controls,
     settings: Settings,
     records: Records,
+    /// The days and the challenges.
+    feats: Log,
+    /// Nothing is kept, so no tour can be opened: all are.
+    free: bool,
     sounds: Option<Sounds>,
     hud: Hud,
     stage: Stage,
@@ -195,7 +204,8 @@ pub struct Game {
     result: Option<hud::Result>,
     /// Best time and medal here.
     best: Option<(u32, usize)>,
-    series: Vec<(u64, Row)>,
+    /// The fingerprints of the series.
+    series: Vec<u64>,
     menu: Option<Tab>,
     typing: Option<Typing>,
     shelf: Shelf,
@@ -269,6 +279,8 @@ impl Game {
             tools: Controls::new(&controls::BUILDING, None),
             settings: Settings::open(kept),
             records: Records::open(kept),
+            feats: Log::open(kept),
+            free: !kept,
             sounds,
             hud: Hud::for_display(),
             stage: Stage::new(&mut gpu.world, kit)?,
@@ -313,17 +325,7 @@ impl Game {
             respawn: false,
             options,
         };
-        game.series = SERIES
-            .iter()
-            .map(|entry| {
-                let row = Row {
-                    name: entry.name.clone(),
-                    best: None,
-                    driven: false,
-                };
-                (entry.track().fingerprint(), row)
-            })
-            .collect();
+        game.series = SERIES.iter().map(|e| e.track().fingerprint()).collect();
         gpu.set_pictures(game.stage.pictures());
         match (game.options.wanted.clone(), game.options.build) {
             (Some(Wanted::Own(id)), true) if game.open(id) => {
@@ -335,7 +337,10 @@ impl Game {
                 Ok(parcel) => game.go_on_with(&parcel.name, parcel.track),
                 Err(_) => game.want(Wanted::Sent(text)),
             },
-            (first, _) => game.want(first.unwrap_or(Wanted::Series(0))),
+            (first, _) => {
+                let left = tours::first_left(&game.series_times());
+                game.want(first.unwrap_or(Wanted::Series(left)));
+            }
         }
         Ok(game)
     }
@@ -433,15 +438,59 @@ impl Game {
         }
     }
 
+    /// The player's best times on the series.
+    fn series_times(&self) -> Vec<Option<u32>> {
+        let times = self.series.iter();
+        times.map(|&track| self.records.time(track)).collect()
+    }
+
+    /// How far the player is on every tour.
+    fn standings(&self) -> [Standing; TOURS.len()] {
+        tours::standings(&self.series_times())
+    }
+
+    /// Whether a tour can be driven from the menu. A link opens any track.
+    fn open_tour(&self, tour: usize) -> bool {
+        self.free || self.settings.percent(Setting::Open) == 1 || self.standings()[tour].open
+    }
+
+    /// Goes to a track of the series if its tour is open, and says what opens it if not.
+    fn want_series(&mut self, index: usize) {
+        let tour = Tour::of(index).unwrap_or(0);
+        if self.open_tour(tour) {
+            return self.want(Wanted::Series(index));
+        }
+        let (this, before) = (TOURS[tour].name, TOURS[tour - 1].name);
+        self.say(format!(
+            "A medal on every track of {before} opens {this}. Options can open everything"
+        ));
+    }
+
     fn next_track(&mut self) {
         let now = self.ready.as_ref().map(|ready| ready.wanted.clone());
+        let left = tours::first_left(&self.series_times());
         let wanted = match now {
-            Some(Wanted::Series(index)) => Wanted::Series((index + 1) % SERIES.len()),
+            Some(Wanted::Series(index)) => {
+                let next = (index + 1) % SERIES.len();
+                let tour = Tour::of(next).unwrap_or(0);
+                if !self.open_tour(tour) {
+                    self.want_series(next);
+                    // What is left of this tour comes first.
+                    if left == index {
+                        return;
+                    }
+                    let said = self.notice.take();
+                    self.want(Wanted::Series(left));
+                    self.notice = said;
+                    return;
+                }
+                Wanted::Series(next)
+            }
             Some(Wanted::Seed(id)) => Wanted::Seed(TrackId {
                 seed: id.seed.wrapping_add(1),
                 ..id
             }),
-            _ => Wanted::Series(0),
+            _ => Wanted::Series(left),
         };
         self.want(wanted);
     }
@@ -455,7 +504,8 @@ impl Game {
                 Wanted::Sent(_) => {
                     let shown = ready.trial.as_ref().and_then(|trial| trial.shown.as_ref());
                     let run = shown.and_then(|run| run.as_ref().ok());
-                    let link = crate::share::link("", &ready.name, &ready.track, run);
+                    let link =
+                        crate::share::link("", &ready.name, &ready.track, run, ready.challenge);
                     // A link that led here stays as it is, with the run it carries.
                     Some(crate::web::sent().unwrap_or(link.address))
                 }
@@ -519,8 +569,18 @@ impl Game {
         let own = own.map(|run| ("Your best".to_owned(), run, Vec3::splat(0.8)));
         let shown = self.trial().and_then(|trial| trial.shown.clone());
         let shown = shown.and_then(Result::ok).filter(|_| whole);
-        let builder = shown.map(|run| ("The builder".to_owned(), run, Vec3::new(0.1, 0.55, 0.6)));
-        let own = own.or(builder);
+        let theirs = if ready.challenge {
+            "The challenger"
+        } else {
+            "The builder"
+        };
+        let theirs = shown.map(|run| (theirs.to_owned(), run, Vec3::new(0.1, 0.55, 0.6)));
+        // Who is to be beaten drives along whatever the player's best is.
+        let (rival, own) = if ready.challenge {
+            (theirs, own)
+        } else {
+            (None, own.or(theirs))
+        };
         let of = |medal: usize| {
             let paint = [
                 Vec3::new(0.60, 0.25, 0.08),
@@ -531,6 +591,7 @@ impl Game {
             Some((MEDAL_NAMES[medal].to_owned(), run, paint))
         };
         let chosen: Vec<_> = match self.choice {
+            Choice::Next if rival.is_some() => rival.into_iter().chain(own).collect(),
             Choice::Next => {
                 let next = self.best.map_or(1, |(_, medal)| medal + 1);
                 let next = (next <= 3).then(|| of(next)).flatten();
@@ -587,7 +648,8 @@ impl Game {
             Button::Panel => {}
             Button::Action(action) if self.building => self.act_building(gpu, action),
             Button::Action(action) => self.act(action),
-            Button::Series(index) => self.want(Wanted::Series(index)),
+            Button::Series(index) => self.want_series(index),
+            Button::Day => self.want(Wanted::Day(tours::today())),
             Button::Any(level) => self.want(Wanted::Seed(TrackId {
                 seed: crate::any_seed(),
                 level,
@@ -602,6 +664,10 @@ impl Game {
                 let last = self.settings.percent(Setting::Paint) + 1 == SKINS.len() as i64;
                 let steps = if last { -(SKINS.len() as i64) } else { 1 };
                 self.settings.step(Setting::Paint, steps);
+            }
+            Button::Open => {
+                let open = self.settings.percent(Setting::Open) == 1;
+                self.settings.step(Setting::Open, if open { -1 } else { 1 });
             }
             Button::Bind(action) => self.binding = Some(action),
             Button::DefaultKeys => {
@@ -800,9 +866,10 @@ impl Game {
             while !trial.done() && Instant::now() < until {
                 trial.step(40);
             }
-            let refused = matches!(trial.shown, Some(Err(_))) && !known;
-            if refused {
-                self.say("The builder's run does not come out in this version of the game");
+            let news = trial.shown.as_ref().filter(|_| !known);
+            if let Some(shown) = news {
+                let refused = shown.is_err();
+                self.shown(refused);
             }
         }
         if was || self.medals().is_none() {
@@ -821,6 +888,73 @@ impl Game {
         if waits {
             self.start_over();
         }
+    }
+
+    /// The run that came with the track was driven again.
+    fn shown(&mut self, refused: bool) {
+        let challenge = self.ready.as_ref().is_some_and(|ready| ready.challenge);
+        if refused {
+            let whose = if challenge {
+                "The run to beat"
+            } else {
+                "The builder's run"
+            };
+            self.say(format!(
+                "{whose} does not come out in this version of the game"
+            ));
+            return;
+        }
+        // The player may have come to the finish meanwhile, or have been faster long ago.
+        let player = self.player.as_ref().filter(|_| self.driver.is_none());
+        let now = player.and_then(|player| player.run.finished);
+        if let Some(ticks) = now {
+            let line = self.fight(ticks);
+            if let Some(result) = &mut self.result {
+                result.news.extend(line);
+            }
+        } else if let (Some(run), Some(rival)) = (
+            self.best_run(),
+            self.ready.as_ref().and_then(|ready| ready.rival()),
+        ) && run.time < rival.time
+        {
+            self.fight(run.time);
+        }
+    }
+
+    /// What a time of the player's comes to against the run to beat, if there is one.
+    fn fight(&mut self, ticks: u32) -> Option<(String, bool)> {
+        let rival = self.ready.as_ref()?.rival()?;
+        let (track, time) = (rival.track, rival.time);
+        let by = time.abs_diff(ticks);
+        let by = format!("{}.{:02} s", by / 100, by % 100);
+        self.feats.fought(track, time, ticks < time);
+        Some(match ticks.cmp(&time) {
+            std::cmp::Ordering::Less => (format!("Challenge won by {by}"), true),
+            std::cmp::Ordering::Equal => ("As fast as the challenge: be faster".to_owned(), false),
+            std::cmp::Ordering::Greater => (format!("Challenge lost by {by}"), false),
+        })
+    }
+
+    /// What the finish means beyond the track: for its tour, or for the day.
+    fn news(&self, before: &[Standing; TOURS.len()]) -> Option<(String, bool)> {
+        let ready = self.ready.as_ref()?;
+        if let Wanted::Day(_) = ready.wanted {
+            let days = self.feats.days();
+            let s = if days == 1 { "" } else { "s" };
+            return Some((format!("A medal on {days} day{s} so far"), false));
+        }
+        let print = ready.track.fingerprint();
+        let tour = Tour::of(self.series.iter().position(|&track| track == print)?)?;
+        let now = self.standings()[tour];
+        if now.done(tour) && !before[tour].done(tour) {
+            let what = TOURS.get(tour + 1).map_or_else(
+                || "A medal on every track of the last tour".to_owned(),
+                |next| format!("{} is open", next.name),
+            );
+            return Some((what, true));
+        }
+        let better = now.medal > before[tour].medal;
+        Some((format!("{}: {}", TOURS[tour].name, now.line(tour)), better))
     }
 
     /// Keeps a run of the player's; whether it is the best.
@@ -968,6 +1102,7 @@ impl Game {
         // The machine driver's runs are not the player's.
         let recording = Recording::of(&player.run, &ready.track, self.log.clone());
         let whole = recording.is_some();
+        let tours = self.standings();
         let before = self.best.map(|(before, _)| before);
         let medal = self.medals().map_or(0, |medals| medals.medal(ticks));
         if self.driver.is_none()
@@ -988,6 +1123,16 @@ impl Game {
                 self.keep_run(&run, medal);
             }
         }
+        let mut news = Vec::new();
+        if self.driver.is_none() && whole {
+            news.extend(self.fight(ticks));
+            if let (Some(Wanted::Day(day)), Some((time, medal))) =
+                (self.ready.as_ref().map(|r| r.wanted.clone()), self.best)
+            {
+                self.feats.drove(day, time, medal);
+            }
+            news.extend(self.news(&tours));
+        }
         let mut splits = self.splits.clone();
         splits.push(last);
         self.result = Some(hud::Result {
@@ -995,6 +1140,7 @@ impl Game {
             medal,
             best,
             splits,
+            news,
         });
     }
 
@@ -1183,13 +1329,13 @@ impl Game {
             (Some(_), _) | (_, None) => String::new(),
             (None, Some(ready)) => self.note(ready),
         };
-        if self.menu.is_some() {
-            for (index, (track, row)) in self.series.iter_mut().enumerate() {
-                row.best = self.records.of(*track);
-                row.driven = wanted == Some(&Wanted::Series(index));
-            }
-        }
-        let rows: Vec<Row> = self.series.iter().map(|(_, row)| row.clone()).collect();
+        let tracks = self.menu == Some(Tab::Tracks);
+        let tours = if tracks {
+            self.tour_rows(wanted)
+        } else {
+            Vec::new()
+        };
+        let today = tracks.then(|| self.today(wanted));
         let run = self.player.as_ref().map(|player| &player.run);
         let along = |run: &Run| run.car.along / run.course.length;
         let ghosts: Vec<(Vec3, f32)> = self
@@ -1234,7 +1380,8 @@ impl Game {
                 .as_ref()
                 .map(|(text, left)| (text.as_str(), left.min(1.0))),
             menu: self.menu,
-            series: &rows,
+            tours: &tours,
+            today: today.as_ref(),
             typed: match &self.typing {
                 Some(Typing::Seed(typed)) => Some(typed),
                 _ => None,
@@ -1261,8 +1408,70 @@ impl Game {
         self.hud.lay_out(&told, size, self.density);
     }
 
+    /// The tours for the menu.
+    fn tour_rows(&self, driven: Option<&Wanted>) -> Vec<TourRow<'static>> {
+        let times = self.series_times();
+        let standings = tours::standings(&times);
+        let row = |(tour, standing): (usize, &Standing)| {
+            let open = self.open_tour(tour);
+            let shown = Standing { open, ..*standing };
+            let tracks = TOURS[tour].tracks.clone();
+            let track = |index: usize| {
+                let entry = &SERIES[index];
+                let best = times[index];
+                let medal = best.map_or(0, |time| tours::medal(entry.times, time));
+                Row {
+                    index,
+                    name: &entry.name,
+                    line: tours::goal(entry.times, best),
+                    medal,
+                    driven: driven == Some(&Wanted::Series(index)),
+                }
+            };
+            TourRow {
+                name: TOURS[tour].name,
+                line: shown.line(tour),
+                medal: if standing.done(tour) {
+                    standing.medal
+                } else {
+                    0
+                },
+                open,
+                tracks: tracks.map(track).collect(),
+            }
+        };
+        standings.iter().enumerate().map(row).collect()
+    }
+
+    /// The track of the day for the menu, and what is counted beside the tours.
+    fn today(&self, driven: Option<&Wanted>) -> Today {
+        let day = tours::today();
+        let level = hud::level_name(tours::of_day(day).level);
+        let best = self.feats.day(day);
+        let line = best.map_or_else(
+            || format!("{level}, the same for everybody"),
+            |(time, _)| format!("{level}: {}", clock(time)),
+        );
+        Today {
+            name: Wanted::Day(day).name(),
+            line,
+            medal: best.map_or(0, |(_, medal)| medal),
+            driven: driven == Some(&Wanted::Day(day)),
+            days: self.feats.days(),
+            duels: self.feats.duels(),
+        }
+    }
+
     /// A line about the track that is driven.
     fn note(&self, ready: &Ready) -> String {
+        if let Some(rival) = ready.rival() {
+            let time = clock(rival.time);
+            return if self.feats.won(rival.track, rival.time) {
+                format!("Challenge won: {time} is beaten")
+            } else {
+                format!("Challenge: be faster than {time}")
+            };
+        }
         if !ready.fresh.whole() {
             return "A try from the middle: only runs from the start count".to_owned();
         }
@@ -1312,6 +1521,11 @@ impl Game {
                 serde_json::json!([ghost.name, share(&ghost.driven.run)])
             }).collect::<Vec<_>>(),
             "best": self.best.map(|(time, _)| time),
+            "news": self.result.as_ref().map(|result| {
+                result.news.iter().map(|(line, _)| line.clone()).collect::<Vec<_>>()
+            }),
+            "duels": self.feats.duels(),
+            "link": self.link,
             "medal": self.result.as_ref().map(|result| result.medal),
             "notice": self.notice.as_ref().map(|(text, _)| text),
             "menu": self.menu.map(|tab| format!("{tab:?}")),
@@ -1422,6 +1636,9 @@ mod tests {
         let series = read(&[("track", "1")]).wanted;
         assert_eq!(series, Some(Wanted::Series(0)));
         assert!(read(&[("track", "0")]).wanted.is_none());
+        let day = read(&[("day", "2026-12-27")]).wanted;
+        assert_eq!(day, Some(Wanted::Day(20_814)));
+        assert!(read(&[("day", "2026-02-30")]).wanted.is_none());
     }
 
     #[test]

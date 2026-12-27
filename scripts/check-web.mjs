@@ -1,6 +1,7 @@
 // Opens the built page (or --url) in headless Chromium, drives off by the keyboard, starts over, goes
 // to another view and through the menu, lets the machine driver bring a track to the finish, builds a
-// track piece by piece, drives it, opens it again from its link and from the list, and saves pictures.
+// track piece by piece, drives it, opens it again from its link and from the list, sends a run as a
+// challenge and beats it, goes to the track of the day, and saves pictures.
 //
 //   scripts/build-web.sh && node scripts/check-web.mjs OUT [--url URL] [--renderer webgl2]
 //
@@ -115,8 +116,20 @@ try {
   await page.keyboard.press("Escape", { delay: 20 });
   await until("the menu", (s) => s.menu === "Tracks");
   await picture("menu");
+  // The second tour is closed until every track of the first has a medal, or an option opens all.
+  await press("Series(3)");
+  await until("why it is closed", (s) => s.menu === "Tracks" && s.notice?.includes("opens Breakwaters"));
+  await press("Tab(Options)");
+  await press("Open");
+  await picture("options");
+  await press("Tab(Tracks)");
+  await press("Series(3)");
+  const open = await until("a track of the second tour", (s) => s.track !== loaded.track && s.preparing === null);
+  if (!page.url().includes("track=4")) throw new Error(`the address is ${page.url()}`);
+  await page.keyboard.press("Escape", { delay: 20 });
+  await until("the menu", (s) => s.menu === "Tracks");
   await press("Series(1)");
-  const second = await until("the second track", (s) => s.track !== loaded.track && s.preparing === null);
+  const second = await until("the second track", (s) => s.track !== open.track && s.preparing === null);
   if (!page.url().includes("track=2")) throw new Error(`the address is ${page.url()}`);
   console.log("the second track:", told(second));
 
@@ -186,6 +199,54 @@ try {
   await press("Tab(Build)");
   await until("the list", (s) => s.buttons["Own(1)"]);
   await picture("list");
+
+  // A short track is driven by hand, with a pause on the way, and its run sent as a challenge.
+  await page.goto("about:blank");
+  await page.goto(`${base}&build=new`);
+  await until("the editor", (s) => s.mode === "build" && s.building.pieces === 1);
+  await lay("straight-2", 2);
+  await lay("finish", 3);
+  await page.keyboard.press("KeyB", { delay: 20 });
+  await until("driving the short track", (s) => s.mode === "drive" && s.length > 60);
+  await page.keyboard.down("ArrowUp");
+  await until("moving", (s) => s.started && s.speed > 8);
+  await page.keyboard.up("ArrowUp");
+  const paused = await state();
+  await until("a pause", (s) => s.finished || s.ticks > paused.ticks + 150);
+  await page.keyboard.down("ArrowUp");
+  const slow = await until("the slow finish", (s) => s.finished);
+  await page.keyboard.up("ArrowUp");
+  await press("Challenge");
+  const challenge = (await until("the challenge", (s) => s.link?.includes("beat=1"))).link;
+  console.log(`a challenge of ${challenge.length} characters, ${slow.finished} to beat`);
+
+  // Whoever opens it has the run beside them, and beats it without the pause.
+  await page.goto("about:blank");
+  await page.goto(`${base}${new URL(challenge).hash}`);
+  await until("the challenger", (s) => s.preparing === null && s.ghosts?.[0]?.[0] === "The challenger");
+  await picture("challenge");
+  await page.keyboard.down("ArrowUp");
+  const fast = await until("the fast finish", (s) => s.finished);
+  await page.keyboard.up("ArrowUp");
+  console.log(`beaten in ${fast.finished}:`, JSON.stringify(fast.news));
+  if (!(fast.finished < slow.finished)) throw new Error(`${fast.finished} against ${slow.finished}`);
+  const [won, all] = fast.duels;
+  if (won !== 1 || all !== 1 || !fast.news[0].includes("won")) throw new Error(`not won: ${told(fast)}`);
+  await picture("challenge-won");
+
+  // The track of the day is in the menu, and its address names the day.
+  await page.keyboard.press("Escape", { delay: 20 });
+  await press("Day");
+  const day = await until("the track of the day", (s) => s.track?.startsWith("Track of ") && s.preparing === null);
+  const named = new URL(page.url()).searchParams.get("day");
+  if (!/^\d{4}-\d\d-\d\d$/.test(named)) throw new Error(`the address is ${page.url()}`);
+  await page.keyboard.press("Escape", { delay: 20 });
+  await until("the menu", (s) => s.menu === "Tracks");
+  await picture("tours");
+  await page.goto("about:blank");
+  await page.goto(`${base}&day=${named}`);
+  const again = await until("the same track from its address", (s) => s.track && s.preparing === null);
+  if (again.code !== day.code) throw new Error("the day's address leads to another track");
 
   // Two real clients on the same display. Pairing is covered against the real service upstream.
   await page.goto(new URL("./split.html?renderer=webgl2&track=1", page.url()).href);

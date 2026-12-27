@@ -2,7 +2,8 @@
 //! server, or as a file. Both carry the name, the track and the builder's best run, which is the
 //! proof that it can be driven and the ghost to beat.
 //!
-//! A link is the page's address with `#code=…&name=…&run=…` behind it. What stands behind `#` never
+//! A link is the page's address with `#code=…&name=…&run=…` behind it, and `&beat=1` if it is a challenge
+//! to be faster than that run. What stands behind `#` never
 //! reaches a server and may be long; the program that passes the link on may still cut it.
 
 use crate::records::{hex, unhex};
@@ -27,6 +28,8 @@ pub struct Parcel {
     pub run: Option<Recording>,
     /// It carried a run that cannot be read.
     pub damaged: bool,
+    /// It is a challenge: the run is there to be beaten.
+    pub beat: bool,
 }
 
 /// A link, and whether the run is in it.
@@ -91,10 +94,12 @@ fn unescaped(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The link to a track on `page`. A run that makes it too long stays out.
-pub fn link(page: &str, name: &str, track: &Track, run: Option<&Recording>) -> Link {
+/// The link to a track on `page`, or to a challenge to `beat` the run. A run that makes it too long
+/// stays out.
+pub fn link(page: &str, name: &str, track: &Track, run: Option<&Recording>, beat: bool) -> Link {
+    let beat = if beat { "&beat=1" } else { "" };
     let address = format!("{page}#code={}&name={}", track.to_text(), escaped(name));
-    let whole = run.map(|run| format!("{address}&run={}", letters(&run.to_bytes())));
+    let whole = run.map(|run| format!("{address}{beat}&run={}", letters(&run.to_bytes())));
     match whole.filter(|whole| whole.len() <= LONGEST) {
         Some(address) => Link { address, run: true },
         None => Link {
@@ -113,13 +118,14 @@ pub fn value(text: &str, name: &str) -> Option<String> {
 }
 
 /// The contents of a file.
-pub fn file(name: &str, track: &Track, run: Option<&Recording>) -> String {
+pub fn file(name: &str, track: &Track, run: Option<&Recording>, beat: bool) -> String {
     let value = json!({
         "race-master": "track",
         "version": 1,
         "name": name,
         "text": track.to_text(),
         "run": run.map(|run| hex(&run.to_bytes())),
+        "beat": beat,
     });
     format!("{value:#}\n")
 }
@@ -131,13 +137,14 @@ pub fn file_name(name: &str) -> String {
     format!("{}.track.json", name.trim_matches('-'))
 }
 
-fn parcel(name: &str, text: &str, run: Option<Vec<u8>>) -> Result<Parcel, Unread> {
+fn parcel(name: &str, text: &str, run: Option<Vec<u8>>, beat: bool) -> Result<Parcel, Unread> {
     let sent = run.is_some();
     let run = run.and_then(|run| Recording::from_bytes(&run).ok());
     Ok(Parcel {
         name: tidy(name),
         track: Track::from_text(text)?,
         damaged: sent && run.is_none(),
+        beat: beat && run.is_some(),
         run,
     })
 }
@@ -163,14 +170,16 @@ pub fn read(text: &str) -> Result<Parcel, Unread> {
         let name = value["name"].as_str().unwrap_or_default();
         let code = value["text"].as_str().ok_or(Unread::Damaged)?;
         let run = value["run"].as_str();
-        return parcel(name, code, run.map(|run| unhex(run).unwrap_or_default()));
+        let run = run.map(|run| unhex(run).unwrap_or_default());
+        return parcel(name, code, run, value["beat"] == true);
     }
     if let Some(code) = value(text, "code") {
         let name = value(text, "name").unwrap_or_default();
         let run = value(text, "run").map(|run| bytes_of(&run).unwrap_or_default());
-        return parcel(&name, &code, run);
+        let beat = value(text, "beat").is_some();
+        return parcel(&name, &code, run, beat);
     }
-    parcel("", text, None)
+    parcel("", text, None, false)
 }
 
 #[cfg(test)]
@@ -201,18 +210,28 @@ mod tests {
             .track;
         let name = "Loop & Söhne, 100 %";
         let run = run(&track, 200);
-        let sent = link(PAGE, name, &track, Some(&run));
+        let sent = link(PAGE, name, &track, Some(&run), false);
         assert!(sent.run && sent.address.is_ascii(), "{sent:?}");
         let whole = Parcel {
             name: name.to_owned(),
             track: track.clone(),
             run: Some(run.clone()),
             damaged: false,
+            beat: false,
         };
         assert_eq!(read(&sent.address).as_ref(), Ok(&whole));
         let end = sent.address.split_once('#').unwrap().1;
         assert_eq!(read(end).as_ref(), Ok(&whole));
-        assert_eq!(read(&file(name, &track, Some(&run))).as_ref(), Ok(&whole));
+        let sent = file(name, &track, Some(&run), false);
+        assert_eq!(read(&sent).as_ref(), Ok(&whole));
+        let challenge = Parcel {
+            beat: true,
+            ..whole
+        };
+        let sent = link(PAGE, name, &track, Some(&run), true);
+        assert_eq!(read(&sent.address).as_ref(), Ok(&challenge));
+        let sent = file(name, &track, Some(&run), true);
+        assert_eq!(read(&sent).as_ref(), Ok(&challenge));
         assert_eq!(read(&track.to_text()).unwrap().track, track);
         assert_eq!(file_name(name), "loop---söhne--100.track.json");
     }
@@ -220,9 +239,11 @@ mod tests {
     #[test]
     fn a_long_run_stays_out_of_the_link() {
         let track = Builder::new(6).with("start").with("finish").track;
-        let sent = link(PAGE, "Long", &track, Some(&run(&track, 20_000)));
+        let sent = link(PAGE, "Long", &track, Some(&run(&track, 20_000)), true);
         assert!(!sent.run && sent.address.len() < 200);
-        assert!(read(&sent.address).unwrap().run.is_none());
+        let parcel = read(&sent.address).unwrap();
+        // Without the run there is nothing to beat.
+        assert!(parcel.run.is_none() && !parcel.beat);
     }
 
     #[test]
