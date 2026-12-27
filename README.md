@@ -10,6 +10,8 @@ jumps, one very fast car, and the clock.
 The fast way is seldom the way the road leads by itself. Glowing pads throw the car forward, but only one
 that drives over them straight, with both sides on them and the wheels on the road, and they lie where the
 bend does not take you. Ice hardly brakes or turns: what is to be done on it has to be begun before it.
+In the air your feet fly the car: the brake dips its nose and brings it down soon, the gas lifts it and
+carries it on, and only a nose at the road's own angle lands for nothing.
 
 A try takes about a minute, and one key puts you back on the start line at once. You drive against
 ghosts: the next medal's, and your own best. Every checkpoint says how far ahead or behind you are.
@@ -67,9 +69,13 @@ a checkpoint puts you there with the speed you had; the clock goes on.
 - A pad is an offer. Drive straight over it with both sides on it, or it does nothing. Beside the road's
   middle it asks for a way there, before a bend for brakes, and out of one for a late turn.
 - Ice rolls as fast as tarmac. Brake before it, turn in early, and wait.
-- Gold leaves its way for the pads that pay; there is at least one on every generated track. Silver and
-  bronze come without.
-- In the air you can still turn the car a little and dip its nose.
+- Gold leaves its way for the pads that pay; there is at least one on every generated track. It also flies:
+  silver and bronze keep their foot on the gas in the air.
+- In the air the gas lifts the nose and carries the car on, the brake dips it and brings the car down
+  soon, and with both feet off it follows its flight. A landing at the road's own angle costs nothing; nose
+  first or flat on the tail it costs speed, the more the harder the car comes down. Keeping the foot on the
+  gas is safe and slow. Fast is: brake to come down, gas to catch the landing. A road that climbs wants the
+  nose high, one that falls away wants it low.
 
 The page's address always leads to the track you drive (`?track=3`, `?seed=4711&level=4`).
 

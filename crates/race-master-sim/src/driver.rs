@@ -28,6 +28,43 @@ pub struct Skill {
     /// Whether they leave their way for a pad at the side where that is worth it, and one in the
     /// middle alone where it is not.
     pub brave: bool,
+    /// Whether they fly: come down early or late as the road wants it, with the nose at its angle.
+    /// The others keep their foot on the gas.
+    pub flies: bool,
+}
+
+/// What somebody does in the air until it is time to bring the nose to the road's angle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hand {
+    Dive,
+    Still,
+    Glide,
+}
+
+impl Hand {
+    /// Where it holds the nose over the way the car flies (radians).
+    fn nose(self) -> f32 {
+        match self {
+            Self::Dive => -build::NOSE_DOWN,
+            Self::Still => 0.0,
+            Self::Glide => build::NOSE_UP,
+        }
+    }
+}
+
+/// How a flight ends.
+#[derive(Clone, Copy, Debug)]
+struct Down {
+    /// The place on the line, and the seconds to it.
+    place: usize,
+    after: f32,
+    /// How steeply the car then flies against how steeply the road goes, both upwards (radians).
+    flight: f32,
+    road: f32,
+    /// What it costs whoever does not bring the nose to the road (m/s).
+    lost: f32,
+    /// Whether the road goes on straight there.
+    clear: bool,
 }
 
 /// What somebody does about a pad.
@@ -47,6 +84,7 @@ pub const SKILLS: [Skill; 3] = [
         width: 0.3,
         most: 44.0,
         brave: false,
+        flies: false,
     },
     Skill {
         name: "Silver",
@@ -54,6 +92,7 @@ pub const SKILLS: [Skill; 3] = [
         width: 0.6,
         most: 58.0,
         brave: false,
+        flies: false,
     },
     Skill {
         name: "Gold",
@@ -61,6 +100,7 @@ pub const SKILLS: [Skill; 3] = [
         width: 0.8,
         most: 100.0,
         brave: true,
+        flies: true,
     },
 ];
 
@@ -101,6 +141,11 @@ const BEFORE_PAD: f32 = 8.0;
 const WORTH: f32 = 0.05;
 /// Less grip than this is ice, with what everybody leaves on it.
 const SLICK: f32 = 0.5;
+
+/// Whether the road lies level across there.
+fn level(place: &Place) -> bool {
+    place.right.1.abs() < 0.12
+}
 
 impl Line {
     /// The line of `skill` over `course`, for a car that comes to its start at `speed`.
@@ -226,7 +271,7 @@ impl Line {
             }
         }
         line.limits(&skills);
-        line.expect(speed);
+        line.expect(speed, &skills);
         line
     }
 
@@ -304,15 +349,12 @@ impl Line {
             let gap = (i + 1..count.min(i + 4)).find(|&next| !self.places[next].paved);
             if let Some(gap) = gap {
                 let lip = gap - 1;
-                let speeds = || (10..100).map(|v| v as f32);
-                let least = speeds()
-                    .find(|&v| self.lands(lip, v).is_some())
-                    .unwrap_or(90.0)
-                    + 2.0;
-                let most = speeds()
-                    .rev()
-                    .find(|&v| self.lands(lip, v).is_some())
-                    .unwrap_or(90.0);
+                let lands = |v: f32| self.lands(lip, v, skill.flies).is_some();
+                let mut speeds = (10..100).map(|v| v as f32);
+                let first = speeds.find(|&v| lands(v)).unwrap_or(90.0);
+                // From there on up, but not over a speed that comes down where nobody can go on.
+                let most = speeds.take_while(|&v| lands(v)).last().unwrap_or(first);
+                let least = first + 2.0;
                 let place = &mut self.places[i];
                 place.least = least;
                 place.most = most.max(least);
@@ -324,7 +366,7 @@ impl Line {
                 // Harder than this the car sits down on its belly.
                 let holds = holds && press(v) < 240.0;
                 let flies = press(v) <= 0.5;
-                if holds && !flies || flies && self.lands(i, v).is_some() {
+                if holds && !flies || flies && self.lands(i, v, skill.flies).is_some() {
                     break;
                 }
                 v *= 0.97;
@@ -377,27 +419,70 @@ impl Line {
     }
 
     /// Where a car that leaves the road at `i` with `speed` comes down, if that is on a road that goes
-    /// on straight.
-    fn lands(&self, i: usize, speed: f32) -> Option<usize> {
-        const DT: f32 = 0.05;
-        // Off a banked road and onto one it would come down askew.
-        let level = |place: &Place| place.right.1.abs() < 0.12;
+    /// on straight: as early as somebody who flies can, or with the foot on the gas.
+    fn lands(&self, i: usize, speed: f32, flies: bool) -> Option<Down> {
+        // Off a banked road it would come down askew.
         if !level(&self.places[i]) {
             return None;
         }
-        let mut at = self.places[i].at;
-        let mut velocity = self.ahead(i) * speed;
+        let velocity = self.ahead(i) * speed;
+        let nose = velocity.unit().1;
+        let (_, down) = self.hand(i, self.places[i].at, velocity, nose, flies)?;
+        down.clear.then_some(down)
+    }
+
+    /// The hand that brings a car down soonest where it can go on, or on a road at least, and where
+    /// that is.
+    fn hand(
+        &self,
+        i: usize,
+        at: Vector,
+        velocity: Vector,
+        nose: f32,
+        flies: bool,
+    ) -> Option<(Hand, Down)> {
+        let hands = [Hand::Dive, Hand::Still, Hand::Glide];
+        let hands = &hands[if flies { 0 } else { 2 }..];
+        let mut any = None;
+        for &hand in hands {
+            if let Some(down) = self.fly(i, at, velocity, nose, hand) {
+                if down.clear {
+                    return Some((hand, down));
+                }
+                any = any.or(Some((hand, down)));
+            }
+        }
+        any
+    }
+
+    /// Follows a car through the air from `at`, near the place `i`, its nose `nose` above level
+    /// (radians).
+    fn fly(
+        &self,
+        i: usize,
+        mut at: Vector,
+        mut velocity: Vector,
+        mut nose: f32,
+        hand: Hand,
+    ) -> Option<Down> {
+        const DT: f32 = 0.04;
+        let from = at;
         let mut under = i;
         let mut over_nothing = false;
-        for _ in 0..80 {
-            velocity.1 -= G * DT;
+        for step in 1..=100 {
+            let speed = velocity.length();
+            let flight = velocity.1 / speed.max(1.0);
+            nose += build::NOSE_RATE * (flight + hand.nose() - nose) * DT;
+            let carried = build::GLIDE * speed * speed * libm::sinf(nose - flight);
+            velocity = velocity * (1.0 - build::DRAG * speed * DT);
+            velocity.1 += (carried - G) * DT;
             at += velocity * DT;
             while under + 1 < self.places.len()
                 && (at - self.places[under].at).dot(self.ahead(under)) > SPACING
             {
                 under += 1;
             }
-            if under < i + 2 {
+            if under < i + 2 && (at - from).length() < 2.0 * SPACING {
                 continue;
             }
             let place = &self.places[under];
@@ -409,36 +494,46 @@ impl Line {
                 over_nothing = true;
                 continue;
             }
-            if std::mem::take(&mut over_nothing) && off.dot(place.up) < 0.1 {
+            let over = off.dot(place.up);
+            if std::mem::take(&mut over_nothing) && over < 0.1 {
                 // Against the edge on the other side.
                 return None;
             }
-            if off.dot(place.up) < 0.0 {
-                // Beyond the end there is no road.
-                if under + 1 == self.places.len() {
-                    return None;
-                }
-                if velocity.unit().dot(place.up) < -0.42 {
-                    return None;
-                }
-                let clear = under + (speed * 0.8 / SPACING) as usize;
-                let clear = &self.places[under..clear.min(self.places.len())];
-                let beside = self.places[i].offset;
-                let clear = clear.iter().all(|p| {
-                    let ahead = (p.offset - beside).abs() < 1.0;
-                    p.paved && level(p) && ahead && (p.bend * speed * speed).abs() < 9.0
-                });
-                return clear.then_some(under);
+            if over >= 0.0 {
+                continue;
             }
+            let falls = -velocity.dot(place.up);
+            // Beyond the end there is no road, and none can be met that steeply.
+            if under + 1 == self.places.len() || falls > 0.42 * speed {
+                return None;
+            }
+            let clear = under + (speed * 0.8 / SPACING) as usize;
+            let clear = &self.places[under..clear.min(self.places.len())];
+            let beside = self.places[i].offset;
+            let clear = clear.iter().all(|p| {
+                let ahead = (p.offset - beside).abs() < 1.0;
+                p.paved && level(p) && ahead && (p.bend * speed * speed).abs() < 9.0
+            });
+            let road = self.ahead(under).1;
+            return Some(Down {
+                place: under,
+                after: step as f32 * DT,
+                flight: velocity.1 / speed.max(1.0),
+                road,
+                lost: falls * build::slap(nose - road),
+                clear,
+            });
         }
         None
     }
 
     /// How fast a car gets along the line.
-    fn expect(&mut self, speed: f32) {
+    fn expect(&mut self, speed: f32, skills: &[Skill]) {
         let mut v = speed;
         // It is in the air up to here: no engine, no pad.
         let mut down = 0;
+        // What the landing will cost (m/s).
+        let mut lost = 0.0;
         // It flew over the pad whose push would be felt here.
         let mut missed = false;
         for i in 0..self.places.len() {
@@ -446,8 +541,16 @@ impl Line {
             let place = self.places[i];
             let crest =
                 place.paved && v * v * (place.lift + build::DOWNFORCE) + G * place.up.1 < 0.0;
-            if i >= down && crest {
-                down = self.lands(i, v).unwrap_or(0);
+            let edge = place.paved && self.places.get(i + 1).is_some_and(|next| !next.paved);
+            if i >= down && (crest || edge) {
+                let flies = skills[i].flies;
+                if let Some(new) = self.lands(i, v, flies) {
+                    down = new.place;
+                    lost = if flies { 0.0 } else { new.lost };
+                }
+            }
+            if i >= down {
+                v = (v - std::mem::take(&mut lost)).max(1.0);
             }
             let place = &mut self.places[i];
             missed = place.pushed && (missed || i < down);
@@ -528,8 +631,7 @@ impl Driver {
     pub fn drive(&self, car: &Car, motion: &Motion) -> Controls {
         let speed = motion.speed();
         if car.flying() {
-            // Hands still: the car comes down as it left.
-            return Controls::new(0.0, 1.0, 0.0);
+            return self.flight(car, motion);
         }
         let along = car.along;
         let to = self.line.place(along + 4.0 + speed * 0.22) - motion.position;
@@ -551,5 +653,40 @@ impl Driver {
             throttle = 0.0;
         }
         Controls::new(steer, throttle, brake)
+    }
+
+    /// What it does in the air: comes down as soon as the road allows, and brings the nose to the
+    /// road's angle just in time.
+    fn flight(&self, car: &Car, motion: &Motion) -> Controls {
+        let foot = |nose: f32| {
+            let (up, down) = (nose / build::NOSE_UP, -nose / build::NOSE_DOWN);
+            Controls::new(0.0, up, down)
+        };
+        if !self.skill.flies {
+            return foot(build::NOSE_UP);
+        }
+        let line = &self.line;
+        let (mut i, _) = line.at(car.along);
+        while i + 2 < line.places.len()
+            && (motion.position - line.places[i].at).dot(line.ahead(i)) > SPACING
+        {
+            i += 1;
+        }
+        let (nose, flight) = (motion.ahead().1, motion.velocity.unit().1);
+        let Some((hand, down)) = line.hand(i, motion.position, motion.velocity, nose, true) else {
+            return foot(build::NOSE_UP);
+        };
+        // The nose nears where it is held by the same share in every moment, and lags behind a flight
+        // that sinks: held there from now on, it is at the road's angle in time.
+        let left = libm::expf(-build::NOSE_RATE * down.after);
+        let lag = G / (motion.speed().max(8.0) * build::NOSE_RATE);
+        let hold =
+            (down.road - down.flight - (nose - flight) * left) / (1.0 - left).max(0.05) - lag;
+        let late = hold > 0.85 * build::NOSE_UP || hold < -0.85 * build::NOSE_DOWN;
+        if late || hand == Hand::Still && down.after < 0.5 || down.after < 0.2 {
+            foot(hold)
+        } else {
+            foot(hand.nose())
+        }
     }
 }

@@ -72,41 +72,46 @@ fn main() {
 
 /// Level, seed, name and what the track is about.
 const PICKS: &[(u8, u32, &str, &str)] = &[
+    (0, 13, "Low Tide", "Long bends, and pads beside the way"),
     (
         0,
-        15,
-        "Low Tide",
-        "Banked bends, and two pads beside the way",
-    ),
-    (
-        0,
-        8,
+        11,
         "Lighthouse Road",
-        "Over the hill, and which pad is worth the bend after it",
+        "Over the hill, and pads where the bends do not lead",
     ),
     (
         1,
-        8,
+        9,
         "Sandbar",
-        "Dips, a chicane, and pads just before the bends",
+        "Dips and humps, a chicane, a pad on the wrong side",
     ),
-    (1, 20, "Dune Run", "The first dirt: brake into the bend"),
-    (2, 5, "Breakwater", "Bowls, a jump and a hairpin"),
-    (2, 18, "First Frost", "The first ice: be slow before it"),
+    (1, 3, "Dune Run", "The first dirt: brake into the bend"),
     (
-        3,
-        11,
-        "Harbour Wall",
-        "Walls, and a leap that ends in a bend",
+        2,
+        5,
+        "First Flight",
+        "Two jumps: brake to come down, gas to land",
     ),
+    (2, 9, "First Frost", "The first ice: be slow before it"),
     (
         3,
         12,
-        "Cold Reach",
-        "An icy bank, a drop, pads from side to side",
+        "Harbour Wall",
+        "A wall, and a leap onto the road's far side",
     ),
-    (4, 12, "Riptide", "Loops, and out of one onto a wall"),
-    (4, 23, "Storm Surge", "Everything at once"),
+    (
+        3,
+        18,
+        "Cold Reach",
+        "Leaps into a bend and uphill, and an icy bank",
+    ),
+    (4, 8, "Riptide", "Out of a loop and into the air"),
+    (
+        4,
+        20,
+        "Storm Surge",
+        "Two loops on one pad, and a leap out of the third",
+    ),
 ];
 
 fn series() {

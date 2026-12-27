@@ -69,7 +69,7 @@ type Action = (
 pub const CATALOG: [Action; 11] = [
     (LEFT, "Steer left", &["ArrowLeft", "KeyA"], &[14]),
     (RIGHT, "Steer right", &["ArrowRight", "KeyD"], &[15]),
-    (FASTER, "Accelerate", &["ArrowUp", "KeyW"], &[0]),
+    (FASTER, "Accelerate, nose up", &["ArrowUp", "KeyW"], &[0]),
     (
         BRAKE,
         "Brake, back up",
