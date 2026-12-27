@@ -12,7 +12,7 @@ static MADE: LazyLock<Made> = LazyLock::new(|| {
 });
 
 /// What a run of this very build comes to: rules, generator, the pieces' fingerprint, the times.
-const KNOWN: (u16, u16, u32, [u32; 3]) = (2, 2, 869231621, [3344, 2700, 2457]);
+const KNOWN: (u16, u16, u32, [u32; 3]) = (3, 3, 869231621, [3340, 2744, 2437]);
 
 #[test]
 fn stored_runs_of_players_still_count() {

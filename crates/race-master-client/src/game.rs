@@ -21,7 +21,7 @@ use crate::settings::{Setting, Settings};
 use crate::shelf::{self, Shelf};
 use crate::stage::{Coast, Coat, SUN, Shown, Stage};
 use crate::store::{self, Kept};
-use race_master_sim::car::{Controls as Pedals, Pad};
+use race_master_sim::car::{Controls as Pedals, Landing, Pad};
 use race_master_sim::driver::{Driver, SKILLS};
 use race_master_sim::generate::{LEVELS, TrackId};
 use race_master_sim::medals::{Medals, Reference};
@@ -922,6 +922,7 @@ impl Game {
             Event::Finished(ticks) => self.finish(ticks),
             Event::Missed(Pad::Askew) => self.say("Too slanted for the pad"),
             Event::Missed(Pad::Beside) => self.say("Only half on the pad"),
+            Event::Landed(landing) => self.landed(landing),
             Event::Missing(1) => self.say("One checkpoint is missing"),
             Event::Missing(count) => self.say(format!("{count} checkpoints are missing")),
             Event::PutBack => {
@@ -935,6 +936,22 @@ impl Game {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Says what a landing cost and which foot would have spared it.
+    fn landed(&mut self, landing: Landing) {
+        let lost = landing.lost * 3.6;
+        if lost >= 4.0 && landing.off > 0.0 {
+            self.say(format!(
+                "Nose too high, {lost:.0} km/h lost: off the gas before the road"
+            ));
+        } else if lost >= 4.0 {
+            self.say(format!(
+                "Nose too low, {lost:.0} km/h lost: gas lifts it before the road"
+            ));
+        } else if landing.air > 0.6 {
+            self.say("Clean landing");
         }
     }
 

@@ -21,11 +21,14 @@ use crate::track::{
 use std::sync::Arc;
 
 /// Raised by every change that makes another track of the same seed.
-pub const GENERATOR: u16 = 2;
+pub const GENERATOR: u16 = 3;
 /// From gentle bends to everything at once.
 pub const LEVELS: u8 = 5;
-/// After this many cuts the seed is given up.
-const PATIENCE: u32 = 60;
+/// After this many cuts the seed begins anew from the start line, and after this many beginnings it
+/// is given up. A beginning in which the track grew into a corner says nothing about the next, so
+/// the second number is only there that nobody ever waits for ever.
+const PATIENCE: usize = 40;
+const BEGINNINGS: u32 = 40;
 /// Ticks the machine driver goes in one step of the work.
 const SLICE: u32 = 400;
 
@@ -191,6 +194,33 @@ const FIGURES: &[Figure] = &[
         [0.0, 0.0, 0.0, 2.0, 2.0],
         &["straight", "boost?", "jump-1", "bend-4<"],
     ),
+    // Over the edge and into a bend: come down soon, or there is no road left to brake on.
+    figure(
+        "short leap",
+        2,
+        [0.0, 0.0, 2.0, 2.0, 1.5],
+        &["straight-2", "jump-1", "bend-2<", "straight"],
+    ),
+    // The road rises to meet the nose, or falls away under it.
+    figure(
+        "uphill leap",
+        3,
+        [0.0, 0.0, 0.0, 1.5, 1.5],
+        &["straight-2", "jump-1", "climb-in", "climb-out"],
+    ),
+    figure(
+        "downhill leap",
+        3,
+        [0.0, 0.0, 0.0, 2.0, 1.5],
+        &[
+            "boost",
+            "straight-2",
+            "jump-1",
+            "fall-in",
+            "fall",
+            "fall-out",
+        ],
+    ),
     // Ice where one would brake, and ice where one has to turn.
     figure(
         "slide",
@@ -290,6 +320,33 @@ const FIGURES: &[Figure] = &[
         [0.0, 0.0, 0.0, 0.0, 1.5],
         &["boost", "straight-2", "loop<", "boost?", "straight"],
     ),
+    // The speed that the loop wants is too much for what follows it, or just enough.
+    figure(
+        "loop to bend",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        &["boost", "straight-2", "loop<", "bend-2<", "straight"],
+    ),
+    figure(
+        "loop to leap",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        &["boost", "straight-2", "loop<", "jump-1", "straight"],
+    ),
+    // One pad for two loops.
+    figure(
+        "two loops",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 1.5],
+        &[
+            "boost",
+            "straight-2",
+            "loop<",
+            "straight",
+            "loop>",
+            "straight",
+        ],
+    ),
     // A leap that ends on ice.
     figure(
         "ice leap",
@@ -364,6 +421,9 @@ pub struct Generator {
     runs: Vec<Recording>,
     /// Whether the fastest driver has shown that it is slower without its bravery.
     proved: bool,
+    /// How often it began, and the cuts there were before.
+    beginning: u32,
+    before: usize,
     pub cuts: Cuts,
 }
 
@@ -379,15 +439,22 @@ pub enum Progress {
     /// Going on; the share done, at a guess.
     Working(f32),
     Done(Box<Made>),
-    /// Nothing came of this seed.
+    /// Nothing came of this seed, however often it began. No seed is known that does this.
     GaveUp,
 }
 
 impl Generator {
     #[must_use]
     pub fn new(id: TrackId) -> Self {
+        Self::beginning(id, 0)
+    }
+
+    fn beginning(id: TrackId, beginning: u32) -> Self {
         let level = id.level.min(LEVELS - 1);
-        let label = 0x7261_636b ^ u64::from(level) << 32 ^ u64::from(GENERATOR) << 40;
+        let label = 0x7261_636b
+            ^ u64::from(level) << 32
+            ^ u64::from(GENERATOR) << 40
+            ^ u64::from(beginning) << 56;
         let mut chance = Chance::new(u64::from(id.seed), label);
         let [least, most] = LENGTHS[usize::from(level)];
         let length = chance.between(least, most);
@@ -409,6 +476,8 @@ impl Generator {
             stage: Stage::Laying,
             runs: Vec::new(),
             proved: false,
+            beginning,
+            before: 0,
             cuts: Vec::new(),
         }
     }
@@ -427,8 +496,16 @@ impl Generator {
 
     /// A few milliseconds of the work.
     pub fn step(&mut self) -> Progress {
-        if self.cuts.len() as u32 > PATIENCE {
-            return Progress::GaveUp;
+        if self.cuts.len() - self.before > PATIENCE {
+            if self.beginning + 1 == BEGINNINGS {
+                return Progress::GaveUp;
+            }
+            let cuts = std::mem::take(&mut self.cuts);
+            *self = Self {
+                before: cuts.len(),
+                cuts,
+                ..Self::beginning(self.id, self.beginning + 1)
+            };
         }
         match std::mem::replace(&mut self.stage, Stage::Laying) {
             Stage::Laying => self.lay(),
@@ -457,7 +534,8 @@ impl Generator {
         let name = self.parts[at].piece().id.clone();
         self.cuts.push((why, name));
         // Mostly the figure itself, sometimes the one that led to it.
-        let back = 1 + usize::from(self.chance.happens(0.35)) + self.cuts.len() / 12;
+        let back =
+            1 + usize::from(self.chance.happens(0.35)) + (self.cuts.len() - self.before) / 12;
         self.shorten(from.saturating_sub(back));
         self.stage = Stage::Laying;
         self.runs.clear();
@@ -617,9 +695,9 @@ impl Generator {
                     weight *= if hurry { 6.0 } else { 1.6 };
                 }
                 match figure.id {
-                    "climb" if at > 14 => 0.0,
+                    "climb" | "uphill leap" if at > 14 => 0.0,
                     "climb" if at < 6 => weight * 2.0,
-                    "fall" if at < 8 => 0.0,
+                    "fall" | "downhill leap" if at < 8 => 0.0,
                     "fall" if at > 12 => weight * 2.5,
                     _ => weight,
                 }

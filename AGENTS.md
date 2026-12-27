@@ -20,7 +20,10 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 - A stored track opens for ever: the numbers of pieces and props, the grid and the text's sections (`t1` road, `s1` scenery) never change. New sections get new names, new pieces and props go to the end, and `tests/series.rs` keeps texts of every version. A piece that changes its shape leaves old tracks with faults that the check names, not unreadable.
 - A piece is a road swept along `frames` in its own space: way ahead, up, half width. The drawn mesh, the wheels' ground, the body's collision, the cells it fills and its joins all come from them. Pieces join when their `Join`s agree; at a join the road is always level across and `HALF` wide.
 - Wheels are rays, not bodies. The ray finds the piece with physics-engine, then stands on the smooth curve through the frames, not on the triangle: that is why no seam and no facet is felt at 300 km/h. The body's corners feel the same curve; solid blocks and cars' boxes are the engine's.
-- `Generator` lays figures, then three `Attempt`s drive the track. Where one falls, the track is cut back and grows on in another way. No track reaches a player that they did not finish, and none on which the gold driver wins nothing by its bravery: it is driven once more without (`Cut::Tame`).
+- `Generator` lays figures, then three `Attempt`s drive the track. Where one falls, the track is cut back and grows on in another way, and after 40 cuts it begins anew: every seed gives a track. No track reaches a player that they did not finish, and none on which the gold driver wins nothing by its bravery: it is driven once more without (`Cut::Tame`).
+- In the air the feet fly the car (`docs/handling.md`), and `Line::fly` follows it there. The gold driver comes
+  down as soon as the road allows and brings the nose to its angle (`Driver::flight`); the others keep
+  their foot on the gas, and are only as fast over a jump as that lands them on good road.
 - A driver plans a `Line` and decides about every pad (`Aim`). What a player should be able to win time with, the gold driver has to know, or the medals stop telling good driving from careful.
 
 ## Determinism
@@ -45,6 +48,8 @@ Tools for looking at a result, started with `heavy` here:
 
 - `cargo run --release -p race-master-sim --example handling` after a change to the car: the table of `docs/handling.md`. `-- joins` drives every pair of pieces that can adjoin and lists what goes wrong.
 - `cargo run --release -p race-master-sim --example tracks -- sweep 100` after a change to pieces, car, driver or generator: how many seeds come out, why tracks were cut, times and pieces. `-- show SEED LEVEL` prints one track, `-- series` the ten that come with the game, `-- drive SEED LEVEL SKILL` one run second by second.
+- `cargo run --release -p race-master-sim --example jumps` after a change to flight or landing: every jump at
+  six speeds with gas, hands off, brake and the best of one after the other, and what it costs by 300 m on.
 - `cargo run --release -p race-master-sim --example audit` after a change to what a track asks: where the ten tracks' time is won between the drivers, how far a searching driver gets under gold and by what, what going back costs. `-- levels 24` says what each level asks for. The first takes minutes; `-- 1 5` drives only some.
 - `cargo run --release -p race-master-sim --example editing`: how long an edit, its check and the switch to driving take on the longest track.
 - `cargo run --release -p race-master-client -- --track 3 --drive gold --frames 900 --screenshot out.png` after a visual change, and look at the picture. A frame is a tick; `--every N` writes more of them, `--view over` shows the whole track. `--build new --do 'key:Space;press:Tile(30);wait:60;shot:loop'` plays the editor for pictures; the steps are at `perform` in `offscreen.rs`. Without a GPU set `WGPU_FORCE_FALLBACK_ADAPTER=1` (lavapipe).

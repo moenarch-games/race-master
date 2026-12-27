@@ -31,8 +31,25 @@ Everybody has the same help; it is part of the car and of every stored run.
 - A swinging tail comes to rest. It is measured against the way the car really goes, so a steady bend or a
   held slide loses nothing.
 - Drive and brakes stay near the best slip. Braking and steering at once is what gets the tail loose.
-- In the air the car follows its flight like an arrow and comes level sideways. Steering turns it a little,
-  the brake dips the nose.
+- In the air the car comes level sideways, and steering turns it a little. What the feet do there is the
+  driver's own ("In the air").
+
+## In the air
+
+Neither engine nor brakes reach the road, so they fly the car. `crates/race-master-sim/tests/flight.rs`
+holds the rule, and `cargo run --release -p race-master-sim --example jumps` prints what each way of doing it
+comes to on every jump.
+
+- **The nose.** Hands off, it points where the car flies. The gas holds it 22° above that, the brake 26°
+  under it. It nears the angle at 3.5 of the rest a second: from full brake to level takes about a third
+  of a second.
+- **The flight.** A nose above the way it flies carries the car (up to 3.5 m/s² against a weight of 16 at 234 km/h), one
+  under it presses it down. At that speed a leap over the short jump goes 122 m on the gas, 113 m with both
+  feet off and 97 m on the brake.
+- **The landing.** Within 4° of the road's own angle it costs nothing. Beyond, the car loses of its speed
+  what it falls with (square to the road), all of it from 18° on. So a hop costs little whatever one does, and a
+  far leap that slaps down flat about 30 km/h.
+- **The wheels** turn freely in the air: they come down as fast as the road under them.
 
 ## Over the seams
 

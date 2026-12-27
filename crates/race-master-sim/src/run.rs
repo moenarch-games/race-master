@@ -4,13 +4,13 @@
 //! checkpoint has to be passed, in order. Going back to the last one costs only the time it takes.
 //! A run is its track and the [`Controls`] of every tick, and goes the same way each time.
 
-use crate::car::{Car, Controls, Motion, Pad, build};
+use crate::car::{Car, Controls, Landing, Motion, Pad, build};
 use crate::ground::{Road, build as lay};
 use crate::hash::Hasher;
 use crate::math::{Quaternion, Vector, facing};
 use crate::piece::{Frame, GATE, Role};
 use crate::track::Course;
-use crate::{STEP, STEPS, TICK, physics};
+use crate::{STEP, STEPS, physics};
 use physics_engine::approximate::World;
 use std::sync::Arc;
 
@@ -29,8 +29,8 @@ pub enum Event {
     PutBack,
     /// Hit something, at this change of speed (m/s).
     Hit(f32),
-    /// Came down after this many seconds in the air.
-    Landed(f32),
+    /// Came down after a flight.
+    Landed(Landing),
     Boost,
     /// Left a pad that did not push, and why it did not.
     Missed(Pad),
@@ -58,7 +58,6 @@ pub struct Run {
     /// How far along the course the car has come (metres).
     farthest: f32,
     back: Back,
-    airborne: f32,
     /// The best the car made of the pad it is on.
     pad: Pad,
     /// Whether it began at the start line; only then its time counts.
@@ -110,7 +109,6 @@ impl Run {
             finished: None,
             farthest: 0.0,
             back: Back { frame, speed },
-            airborne: 0.0,
             pad: Pad::None,
             whole: false,
         };
@@ -180,7 +178,6 @@ impl Run {
         self.car
             .place(&mut self.world, at, turned, back.speed, back.frame.along)
             .expect("a finite place");
-        self.airborne = 0.0;
         self.pad = Pad::None;
     }
 
@@ -218,10 +215,11 @@ impl Run {
             }
         }
         let (before, boost) = (self.motion().position, self.car.boost);
-        let mut hit = 0.0f32;
+        let (mut hit, mut landing) = (0.0f32, None);
         for _ in 0..STEPS {
             hit = hit.max(self.step(controls));
             self.pad = self.pad.max(self.car.pad);
+            landing = self.car.landing.or(landing);
         }
         if self.car.pad == Pad::None {
             match std::mem::take(&mut self.pad) {
@@ -235,14 +233,7 @@ impl Run {
         if self.car.boost > boost && boost == 0.0 {
             events.push(Event::Boost);
         }
-        if self.car.flying() {
-            self.airborne += TICK;
-        } else {
-            if self.airborne > 0.25 {
-                events.push(Event::Landed(self.airborne));
-            }
-            self.airborne = 0.0;
-        }
+        events.extend(landing.map(Event::Landed));
         self.farthest = self.farthest.max(self.car.along);
         let motion = self.motion();
         if self.finished.is_none() {

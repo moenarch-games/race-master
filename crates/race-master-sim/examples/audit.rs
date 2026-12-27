@@ -182,11 +182,14 @@ struct Audit {
     /// What the gold driver does about each pad, and its time if it leaves its way for none.
     aims: Vec<Aim>,
     meek: Trace,
+    /// The same if it keeps its foot on the gas in the air.
+    blunt: Trace,
     found: Found,
     /// Seconds lost by going back as soon as each checkpoint is passed, and 1 and 3 s after it.
     back: Vec<[f32; 3]>,
     /// For every flight: its seconds, and the most a hand on the wheel in it won.
-    hands: Vec<(f32, f32)>,
+    /// The same for other feet.
+    hands: Vec<(f32, f32, f32)>,
 }
 
 fn audit(name: String, level: Option<u8>, course: Arc<Course>, whole: bool) -> Audit {
@@ -235,9 +238,25 @@ fn audit(name: String, level: Option<u8>, course: Arc<Course>, whole: bool) -> A
                 time(&new).map_or(-9.0, |new| best - new)
             })
         });
-        ((to - from) as f32 / 100.0, tries.fold(-9.0, f32::max))
+        // Other feet until shortly before the road, where gold brings the nose to it.
+        let feet = [[255, 0], [0, 0], [0, 255]].map(|[gas, brake]| {
+            let new = trace(fresh.clone(), gold, |run, controls| {
+                if (from..to.saturating_sub(35)).contains(&run.ticks()) {
+                    (controls.throttle, controls.brake) = (gas, brake);
+                }
+            });
+            time(&new).map_or(-9.0, |new| best - new)
+        });
+        let feet = feet.into_iter().fold(-9.0, f32::max);
+        ((to - from) as f32 / 100.0, tries.fold(-9.0, f32::max), feet)
     });
     let hands = hands.collect();
+    // The same driver with its foot on the gas in the air.
+    let blunt = Skill {
+        flies: false,
+        ..GOLD
+    };
+    let blunt = trace(fresh.clone(), &Driver::new(&course, blunt), |_, _| {});
     let meek = Skill {
         brave: false,
         ..GOLD
@@ -251,6 +270,7 @@ fn audit(name: String, level: Option<u8>, course: Arc<Course>, whole: bool) -> A
         drivers: traces,
         aims: gold.line.aims.clone(),
         meek,
+        blunt,
         found,
         back,
         hands,
@@ -436,13 +456,15 @@ fn report(audits: &[&Audit]) {
             costs.len()
         );
     }
-    let hands: Vec<(f32, f32)> = audits.iter().flat_map(|a| a.hands.clone()).collect();
+    let hands: Vec<(f32, f32, f32)> = audits.iter().flat_map(|a| a.hands.clone()).collect();
     println!(
-        "Flights: {}, {:.2} s each; a hand on the wheel wins {:.3} s at the mean, at most {:.2} s",
+        "Flights: {}, {:.2} s each; a hand on the wheel wins {:.3} s at the mean, at most {:.2} s; other feet {:.3} s, at most {:.2} s",
         hands.len(),
         mean(hands.iter().map(|h| h.0)),
         mean(hands.iter().map(|h| h.1.max(0.0))),
-        hands.iter().map(|h| h.1).fold(0.0, f32::max)
+        hands.iter().map(|h| h.1).fold(0.0, f32::max),
+        mean(hands.iter().map(|h| h.2.max(0.0))),
+        hands.iter().map(|h| h.2).fold(0.0, f32::max)
     );
     demands(audits);
 }
@@ -474,18 +496,31 @@ fn demands(audits: &[&Audit]) {
         let named = |names: &'static [&str]| {
             any(&|part| names.iter().any(|name| part.piece().id.starts_with(name)))
         };
-        any(&|part| part.surface == Surface::Dirt)
+        // What stands behind a jump or a loop and wants something of whoever comes out of it.
+        let into = |from: &[&str]| {
+            usize::from(a.course.parts.windows(2).any(|pair| {
+                let [one, two] = [0, 1].map(|i| pair[i].piece().id.as_str());
+                from.iter().any(|name| one.starts_with(name))
+                    && !["straight", "gate", "finish"]
+                        .iter()
+                        .any(|name| two.starts_with(name))
+            }))
+        };
+        let more = into(&["jump", "drop"]) + into(&["loop"]);
+        let eight = any(&|part| part.surface == Surface::Dirt)
             + any(&|part| part.surface.name() == "ice")
             + usize::from(a.course.pads().iter().any(|pad| pad.1 != Side::Middle))
             + named(&["bend-1", "bend-2", "bank-2"])
             + named(&["narrow", "chicane"])
             + named(&["jump", "drop"])
             + named(&["wall"])
-            + named(&["loop"])
+            + named(&["loop"]);
+        [eight, eight + more]
     };
     println!(
-        "  different things asked for, of 8: {:.1}; pads at the side: {} a minute",
-        mean(good.iter().map(|a| kinds(a) as f32)),
+        "  different things asked for, of 8: {:.1}, with what a leap or a loop leads into, of 10: {:.1}; pads at the side: {} a minute",
+        mean(good.iter().map(|a| kinds(a)[0] as f32)),
+        mean(good.iter().map(|a| kinds(a)[1] as f32)),
         minute(&|a, _| a
             .course
             .pads()
@@ -546,6 +581,15 @@ fn demands(audits: &[&Audit]) {
         "  bravery about pads wins gold {:.2} s; more than 0.1 s on {} tracks",
         mean(worth.clone()),
         worth.filter(|&w| w > 0.1).count()
+    );
+    let worth = good
+        .iter()
+        .map(|a| seconds(&a.blunt) - seconds(&a.drivers[2]));
+    println!(
+        "  flying wins gold {:.2} s a track against a foot on the gas; more than 0.1 s on {} tracks, which falls on {}",
+        mean(worth.clone()),
+        worth.filter(|&w| w > 0.1).count(),
+        good.iter().filter(|a| a.blunt.time.is_none()).count()
     );
     println!(
         "  of a minute of gold, seconds flat out with still hands: {}",

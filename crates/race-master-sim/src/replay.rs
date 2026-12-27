@@ -15,7 +15,7 @@ use crate::{TICK, TICKS};
 
 /// Raised by every change to how the car drives or a run is judged: the car's numbers, the tyres,
 /// the step, physics-engine's revision. `tests/replays.rs` fails when that was forgotten.
-pub const RULES: u16 = 2;
+pub const RULES: u16 = 3;
 
 const MAGIC: [u8; 4] = *b"RMRN";
 /// A run is given up after this long (ticks): ten minutes.

@@ -81,6 +81,27 @@ pub mod build {
     pub const BOOST: f32 = 24.0;
     pub const BOOST_TIME: f32 = 0.35;
     pub const STRAIGHT: f32 = 0.990;
+    /// In the air the gas holds the nose this far above the way the car flies, the brake this far
+    /// under it (radians), and it goes there at this rate (1/s). Hands off, it follows its flight.
+    pub const NOSE_UP: f32 = 0.38;
+    pub const NOSE_DOWN: f32 = 0.45;
+    pub const NOSE_RATE: f32 = 3.5;
+    /// A nose above its flight carries the car, one under it presses it down (1/m, by the square of
+    /// the speed and the sine of the angle).
+    pub const GLIDE: f32 = 0.0022;
+    /// A flight that ends in a landing, in seconds: less is a hop.
+    pub const FLIGHT: f32 = 0.25;
+    /// The nose may be this far off the road's own angle when the wheels touch it (radians). Beyond,
+    /// the car loses of its speed what it came down with, all of it when it is off by as much again
+    /// as the second.
+    pub const SQUARE: f32 = 0.07;
+    pub const SLAP: f32 = 0.25;
+
+    /// The share of the speed it came down with that a landing `off` the road's angle costs.
+    #[must_use]
+    pub fn slap(off: f32) -> f32 {
+        ((off.abs() - SQUARE) / SLAP).clamp(0.0, 1.0)
+    }
 
     /// Where a wheel stands: 0 front left, 1 front right, 2 rear left, 3 rear right.
     #[must_use]
@@ -94,8 +115,8 @@ pub mod build {
     }
 }
 use build::{
-    AXLE, BACKWARDS, BLOCKS, BOOST, BOOST_TIME, BRAKES, DOWNFORCE, DRAG, LOCK, MASS, POWER, PUSH,
-    STRAIGHT, WHEEL_RADIUS, hub,
+    AXLE, BACKWARDS, BLOCKS, BOOST, BOOST_TIME, BRAKES, DOWNFORCE, DRAG, FLIGHT, GLIDE, LOCK, MASS,
+    NOSE_DOWN, NOSE_RATE, NOSE_UP, POWER, PUSH, STRAIGHT, WHEEL_RADIUS, hub, slap,
 };
 
 /// The wheel's way up from rest and down from it. The spring carries the car by the second.
@@ -225,6 +246,15 @@ impl Motion {
         -self.spin.dot(self.up())
     }
 
+    /// How far the nose is above the way the car goes (the angle's sine).
+    #[must_use]
+    pub fn nose(&self) -> f32 {
+        if self.speed() < 8.0 {
+            return 0.0;
+        }
+        -self.velocity.unit().dot(self.up())
+    }
+
     /// The way the front axle goes, seen from the car (radians, right positive): wheels at this
     /// angle roll freely.
     #[must_use]
@@ -257,6 +287,21 @@ pub struct Car {
     pub blow: f32,
     /// Whether the body scraped along something.
     pub scraping: bool,
+    /// Seconds since the last wheel left the road.
+    pub air: f32,
+    /// How it came down, in the step in which it did.
+    pub landing: Option<Landing>,
+}
+
+/// How a car came down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    /// Seconds it was in the air.
+    pub air: f32,
+    /// The nose above the road's own angle (radians); negative is nose first.
+    pub off: f32,
+    /// What it cost (m/s).
+    pub lost: f32,
 }
 
 /// How a car stands to a pad.
@@ -324,6 +369,8 @@ impl Car {
             along,
             blow: 0.0,
             scraping: false,
+            air: 0.0,
+            landing: None,
         })
     }
 
@@ -366,6 +413,8 @@ impl Car {
             along,
             blow: 0.0,
             scraping: false,
+            air: 0.0,
+            landing: None,
         };
         Ok(())
     }
@@ -401,7 +450,7 @@ impl Car {
                 hasher.real(x);
             }
         }
-        for x in [self.hand, self.steer, self.boost, self.along] {
+        for x in [self.hand, self.steer, self.boost, self.along, self.air] {
             hasher.real(x);
         }
     }
@@ -443,6 +492,15 @@ impl Car {
         if let Some(strut) = struts.iter().find(|strut| strut.touches) {
             self.along = strut.part_along;
         }
+        self.landing = None;
+        if let Some(strut) = struts.iter().find(|strut| strut.touches) {
+            if self.air > FLIGHT {
+                self.land(world, &motion, middle, strut.normal);
+            }
+            self.air = 0.0;
+        } else {
+            self.air += dt;
+        }
         self.hold(&motion, controls, &struts, dt);
 
         self.pad = meets(&struts, &motion);
@@ -465,7 +523,11 @@ impl Car {
         }
         let share = MASS * WHEEL_RADIUS / 4.0;
         for (i, strut) in struts.iter().enumerate() {
-            self.turn_wheel(i, strut, push * share, stop * share, dt);
+            if grounded == 0 {
+                self.freewheel(i, strut, forwards, dt);
+            } else {
+                self.turn_wheel(i, strut, push * share, stop * share, dt);
+            }
         }
         let mut across = Vector::ZERO;
         for (i, strut) in struts.iter().enumerate() {
@@ -482,6 +544,8 @@ impl Car {
         if grounded > 0 {
             let boosted = if self.boost > 0.0 { BOOST } else { 0.0 };
             air = air - up * (DOWNFORCE * forwards * forwards) + motion.ahead() * boosted;
+        } else {
+            air += up * (GLIDE * speed * speed * motion.nose());
         }
         self.push(world, air * (MASS * dt), middle);
         // How fast its way bends to the right (radians a second).
@@ -489,6 +553,21 @@ impl Car {
         let bends = aside / speed.max(6.0);
         self.steady(world, &motion, middle, grounded, controls, bends, dt);
         self.scrape(world, ground, &motion, middle);
+    }
+
+    /// Comes down on a road that faces along `normal`: at the road's own angle for nothing, nose first
+    /// or flat on its tail for some of its speed, the more the harder it falls.
+    fn land(&mut self, world: &mut World, motion: &Motion, middle: Vector, normal: Vector) {
+        let off = libm::asinf(motion.ahead().dot(normal).clamp(-1.0, 1.0));
+        let falls = -motion.velocity.dot(normal);
+        let along = motion.velocity + normal * falls;
+        let lost = (falls.max(0.0) * slap(off)).min(along.length() * 0.5);
+        self.push(world, along.unit() * (-lost * MASS), middle);
+        self.landing = Some(Landing {
+            air: self.air,
+            off,
+            lost,
+        });
     }
 
     fn push(&self, world: &mut World, impulse: Vector, at: Vector) {
@@ -636,6 +715,15 @@ impl Car {
         wheel.turned += wheel.spin * dt;
     }
 
+    /// In flight neither engine nor brakes turn a wheel: both move the nose, and a wheel comes down
+    /// as fast as the road under it, so that a landing costs what its angle costs and no more.
+    fn freewheel(&mut self, i: usize, strut: &Strut, forwards: f32, dt: f32) {
+        let wheel = &mut self.wheels[i];
+        (wheel.lift, wheel.load, wheel.surface) = (strut.lift, 0.0, strut.surface);
+        wheel.spin += (forwards / WHEEL_RADIUS - wheel.spin) * (12.0 * dt);
+        wheel.turned += wheel.spin * dt;
+    }
+
     /// What the tyre does to the body (N).
     fn tyre_force(&mut self, i: usize, strut: &Strut, dt: f32) -> Option<Vector> {
         let wheel = &mut self.wheels[i];
@@ -694,7 +782,7 @@ impl Car {
 
     #[expect(clippy::too_many_arguments, reason = "one step's state")]
     /// On the road a car that spins is slowed in it. In the air the driver has a little say: the
-    /// nose turns with the wheel and sinks under the brake.
+    /// nose turns with the wheel, rises under the gas and sinks under the brake.
     fn steady(
         &self,
         world: &mut World,
@@ -707,25 +795,33 @@ impl Car {
     ) {
         if grounded == 0 {
             let steer = f32::from(controls.steer) / 127.0;
+            let gas = f32::from(controls.throttle) / 255.0;
             let brake = f32::from(controls.brake) / 255.0;
             // The rates it is brought to, about its own axes: nose up, nose left, left side up.
             // Left alone it follows its flight like an arrow.
-            let along = motion.velocity.unit().dot(motion.up());
+            let to = if brake > 0.05 {
+                -NOSE_DOWN * brake
+            } else {
+                NOSE_UP * gas
+            };
             let pitch = if motion.speed() > 8.0 {
-                2.6 * along
+                NOSE_RATE * (to - motion.nose())
             } else {
                 0.0
             };
-            let wanted = motion.up() * (-0.7 * steer) + motion.right() * (pitch - 0.9 * brake);
+            let right = motion.right();
             // It also comes level sideways by itself while it is not upside down.
-            let lean = motion.right().1;
+            let lean = right.1;
             let level = if motion.up().1 > 0.2 {
                 motion.ahead() * (1.5 * lean)
             } else {
                 Vector::ZERO
             };
-            let turn = (wanted + level - motion.spin) * (4.0 * MASS * dt);
-            self.twist(world, middle, turn);
+            let rest = motion.spin - right * motion.spin.dot(right);
+            let turn = (motion.up() * (-0.7 * steer) + level - rest) * (4.0 * MASS * dt);
+            // The nose answers at once: it is what one lands with.
+            let nose = right * ((pitch - motion.spin.dot(right)) * (14.0 * self.inertia.0 * dt));
+            self.twist(world, middle, turn + nose);
             return;
         }
         let (drift, yaw) = (motion.drift(), motion.yaw_rate());

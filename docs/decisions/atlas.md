@@ -26,8 +26,13 @@ are listed as open.
   short and landings quick. Nobody has driven it for long yet.
   *Recommended:* the owner drives five tracks and says "more grip", "more slide" or "heavier"; the table
   and its tests move then.
-- **How much can be steered in the air?** Now: turning and dipping the nose, both weak, and the car comes
-  level by itself. *Recommended:* keep; full air control makes jumps a trick of their own.
+- **How much can be steered in the air?** Now: the gas lifts the nose and carries the car on, the brake dips it
+  and brings it down soon, steering turns it a little, and it comes level sideways by itself. No rolls, no
+  spins. *Recommended:* keep; it is one thing to do in a flight and no tricks.
+- **What does a landing cost?** Now: nothing within 4° of the road's angle; beyond, up to all the speed the car
+  falls with, about 30 km/h after a far leap on the gas alone. It is said in words what was wrong. Nobody
+  falls off by it. *Recommended:* drive "First Flight" ten times; if a clean landing is luck and not skill,
+  widen the 4° first, and only then make it cheaper.
 - **One car or several?** Now: one, in five paints, so that all times compare. *Recommended:* keep one;
   if others come, each with its own times.
 
@@ -50,8 +55,10 @@ are listed as open.
   a pad, or past it. A fork needs a new shape, and a track is one road everywhere in the game. *Recommended:*
   not before somebody who builds asks for it; then a piece that parts and one that joins, together.
 - **What does a higher level bring?** Now: something to do, and only a little length. First pads beside the
-  way, then dirt, crests and pads before a bend, then jumps, ice and pads on alternating sides, then walls
-  and leaps that end in a bend, at last loops. Every track has at least two of the figures its level brings.
+  way, then dirt, crests and pads before a bend, then jumps, ice, pads on alternating sides and
+  leaps that need brakes behind them, then walls and leaps that end in a bend, uphill or downhill, at last
+  loops, and what is to be done with the speed they want: a hairpin, a leap or a second loop right behind.
+  Every track has at least two of the figures its level brings.
   *Recommended:* keep, and say after driving which level feels like the one before.
 - **Generated or made by hand?** Now: both. Ten standing tracks picked from generated ones, any seed, and
   what players build. *Recommended:* once good tracks were sent around for a while, replace some of the ten
@@ -113,8 +120,8 @@ are listed as open.
   checkpoint the car has the speed it passed it with, and only the lost time counts. In the sea it goes
   back by itself. *Recommended:* keep.
 - **What are the medals?** Now: the times of three machine drivers. Only the gold one leaves its way for pads
-  where that pays, and no track is given out on which it does not. So bronze is careful driving, silver clean
-  driving, and gold takes the braver line too. *Recommended:* watch how often gold is reached and move the
+  where that pays and flies its car in the air, and no track is given out on which it does not. So bronze is
+  careful driving, silver clean driving, and gold takes the braver line too. *Recommended:* watch how often gold is reached and move the
   drivers' daring, never single times.
 
 ### Later
