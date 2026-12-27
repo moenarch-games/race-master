@@ -149,6 +149,10 @@ impl Driven {
         self.last = self.now;
         let events = self.run.tick(pedals);
         self.now = Shown::of(&self.run.car, &self.run.motion());
+        // A short trip back can reset many turns of the wheels within a metre.
+        if events.contains(&Event::PutBack) {
+            self.last = self.now;
+        }
         events
     }
 
@@ -1619,6 +1623,113 @@ fn scene(view: &View, ahead: Vec3, tilt: Mat4) -> Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jump_course() -> Run {
+        let mut builder = race_master_sim::track::Builder::new(8);
+        for piece in [
+            "start",
+            "straight-2",
+            "jump-1",
+            "straight-2",
+            "straight-2",
+            "straight-2",
+            "finish",
+        ] {
+            builder = builder.with(piece);
+        }
+        Run::new(std::sync::Arc::new(builder.track.check().unwrap()))
+    }
+
+    #[test]
+    fn short_respawn_does_not_unwind_the_tyres() {
+        let mut car = Driven::new(jump_course());
+        let gas = Pedals::new(0.0, 1.0, 0.0);
+        for _ in 0..40 {
+            car.tick(gas);
+        }
+        let prior = car.now;
+        let events = car.tick(Pedals {
+            respawn: true,
+            ..gas
+        });
+        assert!(events.contains(&Event::PutBack));
+        assert!(prior.at.distance(car.now.at) < 4.0 && prior.wheels[0].1 > 0.1);
+        assert_eq!(car.at(0.5).wheels, car.now.wheels);
+        assert_eq!(car.at(0.5).at, car.now.at);
+    }
+
+    #[test]
+    fn four_hubs_follow_the_simulation_through_slip_braking_reverse_and_a_jump() {
+        use race_master_sim::car::build::WHEEL_RADIUS;
+        let gas = Pedals::new(0.0, 1.0, 0.0);
+        let brake = Pedals::new(0.0, 0.0, 1.0);
+        let mut airborne = 0;
+        let mut reverse = 0;
+        let mut sliding = 0;
+        let mut braking = 0;
+        let mut travel = (f32::MAX, f32::MIN);
+        for jump in [false, true] {
+            let mut run = jump_course();
+            if jump {
+                run.put(run.course.begins[2] - 8.0, 65.0);
+            }
+            let mut control = run.clone();
+            let mut car = Driven::new(run);
+            for tick in 0..440 {
+                let input = if jump || tick < 115 { gas } else { brake };
+                let before = car.now;
+                let events = car.tick(input);
+                assert_eq!(events, control.tick(input));
+                assert_eq!(control.state_hash(), car.run.state_hash());
+                if events.contains(&Event::PutBack) {
+                    continue;
+                }
+                let halfway = car.at(0.5);
+                let motion = car.run.motion();
+                for (i, wheel) in car.run.car.wheels.iter().enumerate() {
+                    assert_eq!(car.now.wheels[i], (wheel.lift, wheel.turned));
+                    let (lift, turn) = before.wheels[i];
+                    let expected = 0.5 * (lift + wheel.lift);
+                    let angle = turn + 0.5 * (wheel.turned - turn);
+                    let matrix = halfway.wheel(i);
+                    let hub = crate::models::vec3(race_master_sim::car::build::hub(i));
+                    assert!(
+                        matrix
+                            .transform_point3(Vec3::ZERO)
+                            .distance(hub + Vec3::Y * expected)
+                            < 0.00001
+                    );
+                    let steering = if i < 2 { -halfway.steer } else { 0.0 };
+                    let rim = render_engine::glam::Quat::from_rotation_y(steering)
+                        * Vec3::new(0.0, angle.cos(), -angle.sin());
+                    assert!(matrix.transform_vector3(Vec3::Y).distance(rim) < 0.0001);
+                    travel.0 = travel.0.min(wheel.lift);
+                    travel.1 = travel.1.max(wheel.lift);
+                    if !wheel.grounded() {
+                        airborne += 1;
+                        continue;
+                    }
+                    if wheel.spin < -1.0 && motion.forwards() < -1.0 {
+                        reverse += 1;
+                    }
+                    if input.brake > 0 && motion.forwards() > 2.0 && wheel.spin > 0.0 {
+                        braking += 1;
+                    }
+                    if wheel.slip > 1.0
+                        && (wheel.spin * WHEEL_RADIUS - motion.forwards()).abs() > 0.5
+                    {
+                        sliding += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "Wheel samples in air {airborne}, reversing {reverse}, sliding {sliding}, braking {braking}, travel {travel:?}"
+        );
+        assert!(
+            airborne > 0 && reverse > 0 && sliding > 0 && braking > 0 && travel.1 - travel.0 > 0.1
+        );
+    }
 
     #[test]
     fn options_name_a_track() {
