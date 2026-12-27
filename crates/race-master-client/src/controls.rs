@@ -72,7 +72,7 @@ pub const CATALOG: [Action; 11] = [
     (FASTER, "Accelerate, nose up", &["ArrowUp", "KeyW"], &[0]),
     (
         BRAKE,
-        "Brake, back up",
+        "Brake, back up, nose down",
         &["ArrowDown", "KeyS", "Space"],
         &[2],
     ),

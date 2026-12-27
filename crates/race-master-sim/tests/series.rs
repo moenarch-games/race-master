@@ -3,7 +3,7 @@
 use race_master_sim::driver::SKILLS;
 use race_master_sim::replay::Attempt;
 use race_master_sim::run::Run;
-use race_master_sim::series::SERIES;
+use race_master_sim::series::{SERIES, TOURS};
 use race_master_sim::track::Track;
 use std::sync::Arc;
 
@@ -39,9 +39,21 @@ fn every_driver_finishes_every_track_of_the_series() {
                     "{}: {times:?}",
                     entry.name
                 );
+                // What the lists and the tours count with.
+                assert_eq!(times, entry.times, "{}", entry.name);
             });
         }
     });
+}
+
+#[test]
+fn every_track_is_in_one_tour() {
+    let tracks: Vec<usize> = TOURS.iter().flat_map(|tour| tour.tracks.clone()).collect();
+    assert_eq!(tracks, (0..SERIES.len()).collect::<Vec<_>>());
+    for tour in &TOURS {
+        let [bronze, silver, gold] = tour.times();
+        assert!(bronze > silver && silver > gold, "{}", tour.name);
+    }
 }
 
 #[test]

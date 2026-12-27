@@ -21,6 +21,8 @@ pub enum Button {
     Action(&'static str),
     /// A track of the series.
     Series(usize),
+    /// The track of the day.
+    Day,
     /// Any track of a level.
     Any(u8),
     /// Type a seed.
@@ -28,6 +30,10 @@ pub enum Button {
     Tab(Tab),
     /// Walk a setting down or up.
     Option(Setting, i64),
+    /// Whether every tour is open from the start.
+    Open,
+    /// Send the best run here to somebody who is to beat it.
+    Challenge,
     /// The car's paint, one further.
     Paint,
     /// Press a key for the action of this number.
@@ -78,10 +84,41 @@ struct Region {
 
 /// A track of the series in the list.
 #[derive(Clone, Debug)]
-pub struct Row {
-    pub name: String,
-    pub best: Option<(u32, usize)>,
+pub struct Row<'a> {
+    pub index: usize,
+    pub name: &'a str,
+    /// The player's time and the next one to beat.
+    pub line: String,
+    pub medal: usize,
     pub driven: bool,
+}
+
+/// A tour with its tracks.
+#[derive(Clone, Debug)]
+pub struct TourRow<'a> {
+    pub name: &'a str,
+    pub line: String,
+    /// For all of its tracks together.
+    pub medal: usize,
+    pub open: bool,
+    pub tracks: Vec<Row<'a>>,
+}
+
+/// The track of the day, and what is counted beside the tours.
+#[derive(Clone, Debug)]
+pub struct Today {
+    pub name: String,
+    pub line: String,
+    pub medal: usize,
+    pub driven: bool,
+    /// On so many days there was a medal.
+    pub days: usize,
+    /// Challenges won, and driven.
+    pub duels: (usize, usize),
+}
+
+pub fn level_name(level: u8) -> &'static str {
+    LEVEL_NAMES[usize::from(level)]
 }
 
 /// How a checkpoint was passed: its number, the time, and the ticks against the ghost.
@@ -100,6 +137,8 @@ pub struct Result {
     /// It is the player's best, by so many ticks if there was one before.
     pub best: Option<Option<u32>>,
     pub splits: Vec<Split>,
+    /// What it means for the challenge, the tour or the day, and whether that is something won.
+    pub news: Vec<(String, bool)>,
 }
 
 pub struct Shown<'a> {
@@ -123,7 +162,8 @@ pub struct Shown<'a> {
     pub result: Option<&'a Result>,
     pub notice: Option<(&'a str, f32)>,
     pub menu: Option<Tab>,
-    pub series: &'a [Row],
+    pub tours: &'a [TourRow<'a>],
+    pub today: Option<&'a Today>,
     pub typed: Option<&'a str>,
     pub paint: &'a str,
     pub binding: Option<usize>,
@@ -528,7 +568,9 @@ impl Hud {
     fn result(&mut self, shown: &Shown, result: &Result, size: Vec2) {
         let s = self.scale;
         let row = 26.0 * s;
-        let panel = Vec2::new(470.0 * s, 254.0 * s + result.splits.len() as f32 * row);
+        let news = result.news.len() as f32 * 24.0 * s;
+        let rows = result.splits.len() as f32 * row;
+        let panel = Vec2::new(500.0 * s, 254.0 * s + rows + news);
         let at = Vec2::new((size.x - panel.x) / 2.0, 40.0 * s).round();
         self.rect(at, panel, 8.0, Vec4::new(0.006, 0.013, 0.018, 0.95));
         self.click(at, panel, Button::Panel);
@@ -571,7 +613,13 @@ impl Hud {
             color,
             Side::Middle,
         );
-        let mut y = y + 60.0 * s;
+        let mut y = y + 28.0 * s;
+        for (line, won) in &result.news {
+            y += 24.0 * s;
+            let color = if *won { accent() } else { INK };
+            self.text(line, Vec2::new(middle, y), 16.0, color, Side::Middle);
+        }
+        y += 32.0 * s;
         let (left, right) = (at.x + 60.0 * s, at.x + panel.x - 60.0 * s);
         for split in &result.splits {
             let label = if split.number == usize::MAX {
@@ -592,9 +640,9 @@ impl Hud {
         if self.split {
             return;
         }
-        let button = Vec2::new(150.0 * s, 34.0 * s);
-        let gap = 14.0 * s;
-        let from = Vec2::new(middle - button.x - gap / 2.0, at.y + panel.y - 50.0 * s);
+        let button = Vec2::new(144.0 * s, 34.0 * s);
+        let gap = 12.0 * s;
+        let from = Vec2::new(middle - button.x * 1.5 - gap, at.y + panel.y - 50.0 * s);
         let label = |what: &str, action| format!("{what}  ({})", shown.controls.name_of(action));
         let again = label("Again", controls::RESTART);
         // From one's own track the way leads back to building it.
@@ -607,6 +655,9 @@ impl Hud {
         let restart = Button::Action(controls::RESTART);
         self.push(&again, from, button, false, shown.pointer, restart);
         let beside = from + Vec2::new(button.x + gap, 0.0);
+        let send = Button::Challenge;
+        self.push("Challenge", beside, button, false, shown.pointer, send);
+        let beside = beside + Vec2::new(button.x + gap, 0.0);
         let on = Button::Action(on);
         self.push(&next, beside, button, true, shown.pointer, on);
     }
@@ -652,39 +703,49 @@ impl Hud {
     fn tracks(&mut self, shown: &Shown, (left, right): (f32, f32), top: f32) {
         let s = self.scale;
         let gap = 10.0 * s;
-        let size = Vec2::new((right - left - gap) / 2.0, 56.0 * s);
-        for (i, row) in shown.series.iter().enumerate() {
-            // Down the left side, then the right.
-            let half = shown.series.len().div_ceil(2);
-            let (column, line) = (i / half, i % half);
-            let at = Vec2::new(
-                left + column as f32 * (size.x + gap),
-                top + line as f32 * (size.y + 8.0 * s),
-            );
-            let over = shown.pointer.cmpge(at).all() && shown.pointer.cmplt(at + size).all();
-            self.rect(at, size, 6.0, if over { LIT } else { RAISED });
-            if row.driven {
-                self.rect(at, Vec2::new(4.0 * s, size.y), 2.0, accent());
+        let wide = (right - left - 2.0 * gap) / 3.0;
+        for (column, tour) in shown.tours.iter().enumerate() {
+            let x = left + column as f32 * (wide + gap);
+            let color = if tour.open { INK } else { FADED };
+            self.text(tour.name, Vec2::new(x, top), 19.0, color, Side::Left);
+            if tour.medal > 0 {
+                let place = Vec2::new(x + wide - 18.0 * s, top + 8.0 * s);
+                self.medal(place, 11.0, tour.medal);
             }
-            self.click(at, size, Button::Series(i));
-            let y = at.y + size.y / 2.0;
-            let number = Vec2::new(at.x + 26.0 * s, y);
-            self.text(&(i + 1).to_string(), number, 22.0, FADED, Side::Middle);
-            self.text(
-                &row.name,
-                Vec2::new(at.x + 52.0 * s, y),
-                18.0,
-                INK,
-                Side::Left,
-            );
-            let medal = row.best.map_or(0, |(_, medal)| medal);
-            self.medal(Vec2::new(at.x + size.x - 24.0 * s, y), 9.0, medal);
-            if let Some((time, _)) = row.best {
-                let place = Vec2::new(at.x + size.x - 44.0 * s, y);
-                self.text(&clock(time), place, 16.0, INK, Side::Right);
+            let line = Vec2::new(x, top + 21.0 * s);
+            self.text(&tour.line, line, 13.0, FADED, Side::Left);
+            for (i, row) in tour.tracks.iter().enumerate() {
+                let at = Vec2::new(x, top + (38.0 + i as f32 * 52.0) * s);
+                let size = Vec2::new(wide, 46.0 * s);
+                let lines = (row.name, row.line.as_str(), row.medal);
+                let look = (tour.open, row.driven);
+                let button = Button::Series(row.index);
+                self.track_row(at, size, lines, look, shown.pointer, button);
             }
         }
-        let y = top + 5.0 * 64.0 * s + 26.0 * s;
+        if let Some(today) = shown.today {
+            let at = Vec2::new(left, top + 262.0 * s);
+            let size = Vec2::new(2.0 * wide + gap, 46.0 * s);
+            let lines = (today.name.as_str(), today.line.as_str(), today.medal);
+            let look = (true, today.driven);
+            self.track_row(at, size, lines, look, shown.pointer, Button::Day);
+            let x = at.x + size.x + gap;
+            let s_of = if today.days == 1 { "" } else { "s" };
+            let days = match today.days {
+                0 => "Another one every day".to_owned(),
+                days => format!("A medal on {days} day{s_of}"),
+            };
+            let place = Vec2::new(x, at.y + 14.0 * s);
+            self.text(&days, place, 14.0, FADED, Side::Left);
+            let (won, all) = today.duels;
+            let duels = match all {
+                0 => "Challenges begin at the finish".to_owned(),
+                _ => format!("{won} of {all} challenges won"),
+            };
+            let place = Vec2::new(x, at.y + 34.0 * s);
+            self.text(&duels, place, 14.0, FADED, Side::Left);
+        }
+        let y = top + 338.0 * s;
         self.text("ANY TRACK", Vec2::new(left, y), 17.0, INK, Side::Left);
         let hint = "made from a seed, and driven to the finish before you see it";
         let beside = left + self.wide("ANY TRACK", 17.0) + 14.0 * s;
@@ -701,13 +762,39 @@ impl Hud {
         let label = seed.unwrap_or_else(|| "Type a seed".to_owned());
         let size = Vec2::new(right - at.x, button.y);
         self.push(&label, at, size, on, shown.pointer, Button::Seed);
-        let hint = if on {
-            "A number, then the level 1 to 5 after a dot (4711.3), then Enter"
-        } else {
-            "The page's address leads to the track you drive. Your own are under Build."
+        let hint = match shown.notice {
+            _ if on => "A number, then the level 1 to 5 after a dot (4711.3), then Enter",
+            // The menu lies over the place of the notices.
+            Some((notice, _)) => notice,
+            None => "The page's address leads to the track you drive. Your own are under Build.",
         };
         let below = Vec2::new(left, at.y + 54.0 * s);
         self.text(hint, below, 14.0, FADED, Side::Left);
+    }
+
+    /// A track to click on: its name, a line under it, and its medal.
+    fn track_row(
+        &mut self,
+        at: Vec2,
+        size: Vec2,
+        (name, line, medal): (&str, &str, usize),
+        (open, driven): (bool, bool),
+        pointer: Vec2,
+        button: Button,
+    ) {
+        let s = self.scale;
+        let over = pointer.cmpge(at).all() && pointer.cmplt(at + size).all();
+        self.rect(at, size, 6.0, if over { LIT } else { RAISED });
+        if driven {
+            self.rect(at, Vec2::new(4.0 * s, size.y), 2.0, accent());
+        }
+        self.click(at, size, button);
+        let x = at.x + 14.0 * s;
+        let color = if open { INK } else { FADED };
+        self.text(name, Vec2::new(x, at.y + 15.0 * s), 17.0, color, Side::Left);
+        self.text(line, Vec2::new(x, at.y + 34.0 * s), 13.0, FADED, Side::Left);
+        let place = Vec2::new(at.x + size.x - 20.0 * s, at.y + size.y / 2.0);
+        self.medal(place, 8.0, medal);
     }
 
     fn options(&mut self, shown: &Shown, (left, right): (f32, f32), top: f32) {
@@ -730,6 +817,16 @@ impl Hud {
         let wide = Vec2::new(138.0 * s, 28.0 * s);
         let place = Vec2::new(left + 260.0 * s, y - wide.y / 2.0);
         self.push(shown.paint, place, wide, false, pointer, Button::Paint);
+        let beside = Vec2::new(left + 436.0 * s, y);
+        self.text("Tours", beside, 16.0, INK, Side::Left);
+        let place = Vec2::new(beside.x + 58.0 * s, place.y);
+        let wide = Vec2::new(right - place.x, wide.y);
+        let label = if shown.settings.percent(Setting::Open) == 1 {
+            "Everything is open"
+        } else {
+            "Medals open the next"
+        };
+        self.push(label, place, wide, false, pointer, Button::Open);
         y += 52.0 * s;
         let hint = if shown.binding.is_some() {
             "Press the key for it"
@@ -774,6 +871,7 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use race_master_sim::series::TOURS;
 
     #[test]
     fn everything_can_be_clicked_at_every_size() {
@@ -781,14 +879,34 @@ mod tests {
             Controls::new(&controls::CATALOG, None),
             Settings::open(false),
         );
-        let series = vec![
-            Row {
-                name: "Slack Water".to_owned(),
-                best: Some((4321, 2)),
-                driven: true,
-            };
-            10
-        ];
+        let tours: Vec<TourRow> = TOURS
+            .iter()
+            .map(|tour| TourRow {
+                name: tour.name,
+                line: "0:43.21 in all, gold in 0:40.00".to_owned(),
+                medal: 2,
+                open: true,
+                tracks: tour
+                    .tracks
+                    .clone()
+                    .map(|index| Row {
+                        index,
+                        name: "Slack Water",
+                        line: "0:43.21, gold in 0:40.00".to_owned(),
+                        medal: 2,
+                        driven: true,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let today = Today {
+            name: "Track of 27 December".to_owned(),
+            line: "Storm".to_owned(),
+            medal: 1,
+            driven: false,
+            days: 3,
+            duels: (1, 2),
+        };
         let own: Vec<OwnRow> = (0..12)
             .map(|id| OwnRow {
                 id,
@@ -803,6 +921,7 @@ mod tests {
             medal: 3,
             best: Some(Some(12)),
             splits: Vec::new(),
+            news: vec![("Breakwaters is open".to_owned(), true)],
         };
         for (size, density) in [
             (Vec2::new(1280.0, 720.0), 1.0),
@@ -834,7 +953,8 @@ mod tests {
                         result: Some(&result),
                         notice: Some(("Again", 1.0)),
                         menu,
-                        series: &series,
+                        tours: &tours,
+                        today: Some(&today),
                         typed: None,
                         paint: "Signal",
                         binding: None,
@@ -852,13 +972,15 @@ mod tests {
                     density,
                 );
                 let wanted: Vec<Button> = match menu {
-                    None => [controls::RESTART, controls::NEXT]
-                        .map(Button::Action)
-                        .into(),
+                    None => vec![
+                        Button::Action(controls::RESTART),
+                        Button::Challenge,
+                        Button::Action(controls::NEXT),
+                    ],
                     Some(Tab::Tracks) => (0..10)
                         .map(Button::Series)
                         .chain((0..5).map(Button::Any))
-                        .chain([Button::Seed, Button::Tab(Tab::Options)])
+                        .chain([Button::Day, Button::Seed, Button::Tab(Tab::Options)])
                         .collect(),
                     Some(Tab::Build) => vec![
                         Button::New,
@@ -872,7 +994,7 @@ mod tests {
                         .iter()
                         .flat_map(|&s| [Button::Option(s, 1), Button::Option(s, -1)])
                         .chain((0..controls::CATALOG.len()).map(Button::Bind))
-                        .chain([Button::Paint, Button::DefaultKeys])
+                        .chain([Button::Paint, Button::Open, Button::DefaultKeys])
                         .collect(),
                 };
                 for button in wanted {
@@ -922,7 +1044,8 @@ mod tests {
                         result: None,
                         notice: None,
                         menu: None,
-                        series: &[],
+                        tours: &[],
+                        today: None,
                         typed: None,
                         paint: "",
                         binding: None,

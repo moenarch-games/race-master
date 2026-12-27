@@ -18,6 +18,8 @@ pub enum Setting {
     HudSize,
     /// Which of the paints the car wears.
     Paint,
+    /// 1 if no tour has to be opened by the one before.
+    Open,
 }
 
 impl Setting {
@@ -30,6 +32,7 @@ impl Setting {
             Self::Rush => "Rush of speed in the view",
             Self::HudSize => "Size of the panels",
             Self::Paint => "Paint",
+            Self::Open => "Tours",
         }
     }
 
@@ -40,6 +43,7 @@ impl Setting {
             Self::Rush => "camera.rush",
             Self::HudSize => "hud.size",
             Self::Paint => "car.paint",
+            Self::Open => "tours.open",
         }
     }
 
@@ -51,6 +55,7 @@ impl Setting {
             Self::Rush => (0, 150, 100, 25),
             Self::HudSize => (80, 130, 100, 10),
             Self::Paint => (0, crate::kit::SKINS.len() as i64 - 1, 0, 1),
+            Self::Open => (0, 1, 0, 1),
         }
     }
 
@@ -71,7 +76,10 @@ impl Settings {
     /// The options as they were left, or the defaults for a run that keeps nothing.
     pub fn open(kept: bool) -> Self {
         let mut registry = SettingsRegistry::new();
-        for setting in Setting::ALL.into_iter().chain([Setting::Paint]) {
+        for setting in Setting::ALL
+            .into_iter()
+            .chain([Setting::Paint, Setting::Open])
+        {
             let (min, max, default, _) = setting.range();
             registry
                 .register(SettingDefinition {

@@ -4,12 +4,13 @@
 //! can be driven at once, and the drivers try it meanwhile.
 
 use crate::share::{self, Parcel};
+use crate::tours;
 use race_master_sim::driver::SKILLS;
 use race_master_sim::generate::{Generator, LEVELS, Progress, TrackId};
 use race_master_sim::medals::Trial;
 use race_master_sim::replay::{Attempt, Recording};
 use race_master_sim::run::Run;
-use race_master_sim::series::SERIES;
+use race_master_sim::series::{SERIES, TOURS, Tour};
 use race_master_sim::track::{Course, Track, Unread};
 use std::sync::Arc;
 use web_time::{Duration, Instant};
@@ -20,6 +21,8 @@ pub enum Wanted {
     /// One of the series, from 0.
     Series(usize),
     Seed(TrackId),
+    /// The track of a day, as [`tours::of_day`] has it.
+    Day(u32),
     /// One of the player's own, by its number on the shelf.
     Own(u64),
     /// What somebody was sent, as [`share::read`] takes it.
@@ -34,6 +37,7 @@ impl Wanted {
         match self {
             Self::Series(index) => SERIES[*index].name.clone(),
             Self::Seed(id) => format!("{} {}", LEVEL_NAMES[usize::from(id.level)], id.seed),
+            Self::Day(day) => format!("Track of {}", tours::spoken(*day)),
             Self::Own(_) => "Your track".to_owned(),
             Self::Sent(_) => "A track you were sent".to_owned(),
         }
@@ -42,14 +46,14 @@ impl Wanted {
     fn note(&self) -> String {
         match self {
             Self::Series(index) => {
-                format!(
-                    "Track {} of {}: {}",
-                    index + 1,
-                    SERIES.len(),
-                    SERIES[*index].note
-                )
+                let tour = Tour::of(*index).map_or("", |tour| TOURS[tour].name);
+                format!("{tour}, track {}: {}", index + 1, SERIES[*index].note)
             }
             Self::Seed(id) => format!("Seed {}, level {}", id.seed, id.level + 1),
+            Self::Day(day) => {
+                let level = LEVEL_NAMES[usize::from(tours::of_day(*day).level)];
+                format!("{level}, the same for everybody, for one day")
+            }
             Self::Own(_) => "Your own track".to_owned(),
             Self::Sent(_) => "Somebody sent you this".to_owned(),
         }
@@ -64,6 +68,7 @@ impl Wanted {
                 ("seed", id.seed.to_string()),
                 ("level", (id.level + 1).to_string()),
             ],
+            Self::Day(day) => vec![("day", tours::date(*day))],
             Self::Own(id) => vec![("own", id.to_string())],
             Self::Sent(_) => Vec::new(),
         }
@@ -83,6 +88,8 @@ pub struct Ready {
     /// here, and try one that was sent while it is driven. The player's own have theirs in the
     /// builder.
     pub trial: Option<Trial>,
+    /// The run that came with it is there to be beaten.
+    pub challenge: bool,
 }
 
 impl Ready {
@@ -95,7 +102,14 @@ impl Ready {
             course: Arc::clone(&fresh.course),
             fresh,
             trial,
+            challenge: false,
         }
+    }
+
+    /// The run to beat of a challenge, once it was driven again and came out the same.
+    pub fn rival(&self) -> Option<&Recording> {
+        let shown = self.trial.as_ref()?.shown.as_ref()?;
+        shown.as_ref().ok().filter(|_| self.challenge)
     }
 }
 
@@ -150,13 +164,8 @@ impl Preparing {
     /// If there is no such track.
     pub fn new(wanted: Wanted) -> Result<Self, Nothing> {
         let track = match &wanted {
-            Wanted::Seed(id) => {
-                return Ok(Self {
-                    work: Work::Making(Box::new(Generator::new(*id))),
-                    wanted,
-                    share: 0.0,
-                });
-            }
+            Wanted::Seed(id) => return Ok(Self::making(*id, wanted)),
+            Wanted::Day(day) => return Ok(Self::making(tours::of_day(*day), wanted)),
             Wanted::Series(index) => {
                 let entry = SERIES.get(*index).ok_or("The series has no such track")?;
                 entry.track()
@@ -184,6 +193,14 @@ impl Preparing {
         })
     }
 
+    fn making(id: TrackId, wanted: Wanted) -> Self {
+        Self {
+            work: Work::Making(Box::new(Generator::new(id))),
+            wanted,
+            share: 0.0,
+        }
+    }
+
     fn sent(wanted: Wanted, parcel: Parcel) -> Result<Self, Nothing> {
         let Ok(course) = parcel.track.check() else {
             return Err(Nothing::Unfinished(Box::new(parcel)));
@@ -197,6 +214,7 @@ impl Preparing {
         if !name.is_empty() {
             ready.name = name;
         }
+        ready.challenge = parcel.beat;
         if parcel.damaged {
             "Its builder's run is from another version of the game".clone_into(&mut ready.note);
         }
@@ -228,10 +246,9 @@ impl Preparing {
                 Work::Making(generator) => match generator.step() {
                     Progress::Working(share) => self.share = share,
                     Progress::Done(made) => {
-                        let id = generator.id;
                         let fresh = Run::new(made.course);
                         let trial = Trial::driven(made.track.clone(), fresh.clone(), made.runs);
-                        let wanted = Wanted::Seed(id);
+                        let wanted = self.wanted.clone();
                         return Ok(Some(Ready::new(wanted, made.track, fresh, Some(trial))));
                     }
                     Progress::GaveUp => {
@@ -241,7 +258,9 @@ impl Preparing {
                             ..generator.id
                         };
                         **generator = Generator::new(id);
-                        self.wanted = Wanted::Seed(id);
+                        if matches!(self.wanted, Wanted::Seed(_)) {
+                            self.wanted = Wanted::Seed(id);
+                        }
                     }
                 },
                 Work::Driving(driving) => {

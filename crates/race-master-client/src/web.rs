@@ -54,7 +54,7 @@ pub fn remember(parameters: &[(&str, String)], sent: Option<&str>) {
     ) else {
         return;
     };
-    for name in ["track", "seed", "level", "code", "own", "build"] {
+    for name in ["track", "seed", "level", "code", "own", "build", "day"] {
         now.delete(name);
     }
     for (name, value) in parameters {

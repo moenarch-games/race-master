@@ -22,6 +22,10 @@ There are ten tracks that begin gently and end with everything at once, and any 
 seed becomes a track, and three machine drivers have to drive it to the finish in the real simulation
 before you see it. Their runs are the bronze, silver and gold times.
 
+**There is always a next one:** the ten tracks are three tours, and a medal on every track of one opens the
+next. There is a track of the day, the same for everybody. And any run of yours can be sent as a challenge:
+a link, and whoever opens it drives against you.
+
 **Build your own:** press B. The next piece offers itself at the end of the road, one key lays it, and one
 key puts you on it with the car, finished or not. A link carries the whole track to a friend.
 
@@ -77,7 +81,24 @@ a checkpoint puts you there with the speed you had; the clock goes on.
   gas is safe and slow. Fast is: brake to come down, gas to catch the landing. A road that climbs wants the
   nose high, one that falls away wants it low.
 
-The page's address always leads to the track you drive (`?track=3`, `?seed=4711&level=4`).
+The page's address always leads to the track you drive (`?track=3`, `?seed=4711&level=4`,
+`?day=2026-12-27`), whether its tour is open or not.
+
+## What to drive next
+
+- **Tours.** Shallows (3 tracks), Breakwaters (3) and Open Sea (4). A medal on every track of a tour, bronze is
+  enough, opens the next one. Your best times on a tour add up to one time with a medal of its own, so a
+  strong track makes up for a weak one. The menu shows for each track your time and the next one to beat,
+  and the game begins where you have not got a medal yet. **Options → Tours** opens everything at once.
+- **Track of the day.** The date is its seed. The week blows up from a calm Monday to a storm on Saturday and
+  Sunday. It changes at midnight UTC; the address with the date still leads to it afterwards.
+- **Challenge.** On the finish panel, on any track, your own ones too. The link that is copied carries the
+  track and your best run. Whoever opens it has your car beside them and wins with a faster time, and can
+  send their own run back the same way. A run too long for a link becomes a file, which is dropped onto the
+  game or opened under Build. The game drives the run again before it believes its time.
+
+All of it is kept like the times: in the browser, or in `~/.local/share/race-master` natively. There is no
+server, no account and no table of others' times.
 
 ## How to build
 

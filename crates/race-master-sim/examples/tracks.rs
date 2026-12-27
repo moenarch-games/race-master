@@ -122,7 +122,13 @@ fn series() {
                 .finish()
                 .0
                 .expect("a track");
-            serde_json::json!({ "name": name, "note": note, "text": made.track.to_text() })
+            let times: Vec<u32> = made.runs.iter().map(|run| run.time).collect();
+            serde_json::json!({
+                "name": name,
+                "note": note,
+                "text": made.track.to_text(),
+                "times": times,
+            })
         })
         .collect();
     println!(

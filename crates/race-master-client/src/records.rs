@@ -3,6 +3,7 @@
 
 use crate::store::{self, Kept};
 use race_master_sim::replay::{Recording, Refusal};
+use race_master_sim::series::SERIES;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -50,9 +51,9 @@ impl Records {
         }
     }
 
-    /// Best time and medal on a track, for lists; also of an older version.
-    pub fn of(&self, track: u64) -> Option<(u32, usize)> {
-        self.best.get(&track).map(|best| (best.time, best.medal))
+    /// The best time on a track, for lists; none of an older version.
+    pub fn time(&self, track: u64) -> Option<u32> {
+        Some(self.run(track).ok()??.time)
     }
 
     /// The best run on a track.
@@ -90,8 +91,14 @@ impl Records {
             },
         );
         while self.best.len() > MOST {
-            let oldest = self.best.iter().min_by_key(|(_, best)| best.order);
-            let oldest = *oldest.expect("a record").0;
+            // The tours count with those of the series.
+            let series: Vec<u64> = SERIES.iter().map(|e| e.track().fingerprint()).collect();
+            let others = self
+                .best
+                .iter()
+                .filter(|(track, _)| !series.contains(track));
+            let oldest = others.min_by_key(|(_, best)| best.order);
+            let oldest = *oldest.expect("the series is shorter").0;
             self.best.remove(&oldest);
         }
         self.write();
@@ -157,7 +164,7 @@ mod tests {
         assert!(records.take(&recording(900), 1));
         assert!(!records.take(&recording(950), 1));
         assert!(records.take(&recording(800), 2));
-        assert_eq!(records.of(77), Some((800, 2)));
+        assert_eq!(records.time(77), Some(800));
         assert_eq!(records.run(77).unwrap().unwrap(), recording(800));
     }
 
@@ -168,8 +175,26 @@ mod tests {
         // The version stands right behind the magic.
         records.best.get_mut(&77).unwrap().run[4] ^= 0x55;
         assert_eq!(records.run(77), Err(Refusal::OtherVersion));
+        assert_eq!(records.time(77), None);
         assert!(records.take(&recording(900), 1));
         assert_eq!(records.run(77).unwrap().unwrap().time, 900);
+    }
+
+    #[test]
+    fn the_series_is_never_forgotten() {
+        let mut records = Records::open(false);
+        let first = SERIES[0].track().fingerprint();
+        for track in std::iter::once(first).chain(1..=MOST as u64 + 5) {
+            records.take(
+                &Recording {
+                    track,
+                    ..recording(9)
+                },
+                1,
+            );
+        }
+        assert_eq!(records.best.len(), MOST);
+        assert_eq!((records.time(first), records.time(1)), (Some(9), None));
     }
 
     #[test]
