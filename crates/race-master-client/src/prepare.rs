@@ -7,7 +7,8 @@ use crate::share::{self, Parcel};
 use crate::tours;
 use race_master_sim::driver::SKILLS;
 use race_master_sim::generate::{Generator, LEVELS, Progress, TrackId};
-use race_master_sim::medals::Trial;
+use race_master_sim::medals::{Reference, Trial};
+use race_master_sim::pilot::Search;
 use race_master_sim::replay::{Attempt, Recording};
 use race_master_sim::run::Run;
 use race_master_sim::series::{SERIES, TOURS, Tour};
@@ -90,6 +91,8 @@ pub struct Ready {
     pub trial: Option<Trial>,
     /// The run that came with it is there to be beaten.
     pub challenge: bool,
+    /// The pilot's way under gold: looked for beside the player, once the drivers are through.
+    pub pilot: Option<Search>,
 }
 
 impl Ready {
@@ -103,7 +106,44 @@ impl Ready {
             fresh,
             trial,
             challenge: false,
+            pilot: None,
         }
+    }
+
+    /// Works on the pilot, if this is a track that gets one; whether one was found just now.
+    pub fn look(&mut self, until: Instant) -> bool {
+        // On an own track gold may be the builder's, and changes with every edit.
+        if matches!(self.wanted, Wanted::Own(_)) {
+            return false;
+        }
+        if self.pilot.is_none() {
+            let medals = self.trial.as_ref().and_then(|trial| trial.medals(None));
+            let Some(medals) = medals.filter(|medals| medals.from == Reference::Drivers) else {
+                return false;
+            };
+            let (track, fresh) = (self.track.clone(), self.fresh.clone());
+            self.pilot = Some(match &self.wanted {
+                Wanted::Series(index) => {
+                    let plan = SERIES[*index].plan(&self.course);
+                    Search::known(track, fresh, plan)
+                }
+                _ => Search::new(track, fresh, medals.times[2]),
+            });
+        }
+        let Some(search) = self.pilot.as_mut().filter(|search| !search.done()) else {
+            return false;
+        };
+        while Instant::now() < until {
+            if search.step(40) {
+                return search.pilot().is_some();
+            }
+        }
+        false
+    }
+
+    /// The pilot's run, once it is found.
+    pub fn piloted(&self) -> Option<&Recording> {
+        Some(self.pilot.as_ref()?.pilot()?.1)
     }
 
     /// The run to beat of a challenge, once it was driven again and came out the same.

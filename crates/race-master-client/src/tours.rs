@@ -56,13 +56,13 @@ impl Standing {
     }
 }
 
-/// The medal a time is worth against bronze, silver and gold.
-pub fn medal(times: [u32; 3], ticks: u32) -> usize {
+/// The medal a time is worth against bronze, silver, gold and the pilot.
+pub fn medal(times: [u32; 4], ticks: u32) -> usize {
     times.iter().filter(|&&time| ticks <= time).count()
 }
 
 /// The player's time on a track and the next one to beat.
-pub fn goal(times: [u32; 3], best: Option<u32>) -> String {
+pub fn goal(times: [u32; 4], best: Option<u32>) -> String {
     let have = best.map_or(0, |best| medal(times, best));
     let next = times.get(have).map(|&time| {
         let name = crate::hud::MEDAL_NAMES[have + 1].to_lowercase();
@@ -259,7 +259,7 @@ impl Log {
         let value: Value = serde_json::from_str(text).unwrap_or_default();
         let day = |(day, value): (&String, &Value)| {
             let time = u32::try_from(value[0].as_u64()?).ok()?;
-            let medal = usize::try_from(value[1].as_u64()?).ok()?.min(3);
+            let medal = usize::try_from(value[1].as_u64()?).ok()?.min(4);
             Some((read_day(day)?, (time, medal)))
         };
         let duel = |value: &Value| Some((value[0].as_str()?.to_owned(), value[1].as_bool()?));

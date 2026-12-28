@@ -2,7 +2,8 @@
 //! as anybody could send one: `examples/tracks.rs series` wrote them from seeds, and a track made
 //! by hand can stand in the same place. They are driven in [`TOURS`].
 
-use crate::track::Track;
+use crate::pilot::Plan;
+use crate::track::{Course, Track};
 use serde::Deserialize;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -14,8 +15,11 @@ pub struct Entry {
     pub note: String,
     /// The track, see [`Track::to_text`].
     pub text: String,
-    /// Bronze, silver and gold in ticks, as the drivers make them; the tests drive them again.
-    pub times: [u32; 3],
+    /// Bronze, silver, gold and the pilot's in ticks, as the drivers make them; the tests drive them
+    /// again.
+    pub times: [u32; 4],
+    /// What the pilot knows of it, see [`Plan::to_text`].
+    pub pilot: String,
 }
 
 impl Entry {
@@ -25,6 +29,14 @@ impl Entry {
     #[must_use]
     pub fn track(&self) -> Track {
         Track::from_text(&self.text).expect("a track of the series")
+    }
+
+    /// # Panics
+    ///
+    /// If the plan is for another track than this one's `course`, which the tests rule out.
+    #[must_use]
+    pub fn plan(&self, course: &Course) -> Plan {
+        Plan::from_text(&self.pilot, course).expect("the pilot's plan for this track")
     }
 }
 
@@ -59,14 +71,14 @@ impl Tour {
         TOURS.iter().position(|tour| tour.tracks.contains(&track))
     }
 
-    /// Bronze, silver and gold for all of its tracks together.
+    /// Bronze, silver, gold and the pilot's for all of its tracks together.
     #[must_use]
-    pub fn times(&self) -> [u32; 3] {
+    pub fn times(&self) -> [u32; 4] {
         let of = |medal: usize| {
             let tracks = SERIES[self.tracks.clone()].iter();
             tracks.map(|entry| entry.times[medal]).sum()
         };
-        [of(0), of(1), of(2)]
+        [0, 1, 2, 3].map(of)
     }
 }
 

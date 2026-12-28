@@ -13,7 +13,7 @@ const MOST: usize = 200;
 struct Best {
     /// In ticks.
     time: u32,
-    /// 0 for none, up to 3 for gold.
+    /// 0 for none, up to 3 for gold and 4 for the pilot.
     medal: usize,
     /// Counts up with every new best.
     order: u64,
@@ -135,7 +135,7 @@ fn read(text: &str) -> HashMap<u64, Best> {
     let entry = |(track, value): (&String, &Value)| {
         let best = Best {
             time: u32::try_from(value["time"].as_u64()?).ok()?,
-            medal: usize::try_from(value["medal"].as_u64()?).ok()?.min(3),
+            medal: usize::try_from(value["medal"].as_u64()?).ok()?.min(4),
             order: value["order"].as_u64()?,
             run: unhex(value["run"].as_str()?)?,
         };

@@ -3,17 +3,21 @@
 //! what going back to a checkpoint costs, and what a steering hand in the air is worth.
 //!
 //! - `audit [FROM] [TO]`: all of it over the series, or over its tracks from one number to another.
+//! - `audit above SEEDS [FIRST] [LEVEL]`: how far the pilot gets under gold and by what, over the series
+//!   (SEEDS 0) or over that many seeds of each level or of one.
 //! - `audit levels SEEDS [FIRST]`: what the gold driver has to do on that many seeds of each level,
 //!   without the search and the tries, which take most of the time.
 
+use race_master_sim::account::{Cause, Loss, Trail, compare};
 use race_master_sim::car::Controls;
 use race_master_sim::driver::{Aim, Driver, Line, SKILLS, Skill};
 use race_master_sim::generate::{Generator, LEVELS, TrackId};
+use race_master_sim::pilot::Search;
 use race_master_sim::replay::Attempt;
 use race_master_sim::run::{Event, Run};
 use race_master_sim::series::SERIES;
 use race_master_sim::surface::Surface;
-use race_master_sim::track::{Course, Placed, Side};
+use race_master_sim::track::{Course, Placed, Side, Track};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -46,6 +50,7 @@ struct Trace {
     air: Vec<u32>,
     speed: Vec<f32>,
     time: Option<u32>,
+    trail: Trail,
 }
 
 /// Drives `driver` over the course from `run`, with `meddle` changing what it does.
@@ -59,6 +64,7 @@ fn trace(mut run: Run, driver: &Driver, mut meddle: impl FnMut(&Run, &mut Contro
         air: vec![0; parts],
         speed: vec![0.0; parts],
         time: None,
+        trail: Trail::default(),
     };
     let (mut part, mut still) = (0, 0);
     for _ in 0..30_000 {
@@ -66,6 +72,7 @@ fn trace(mut run: Run, driver: &Driver, mut meddle: impl FnMut(&Run, &mut Contro
         let mut controls = driver.drive(&run.car, &motion);
         meddle(&run, &mut controls);
         let events = run.tick(controls);
+        trace.trail.note(&run, controls, &events);
         while part + 1 < parts && run.farthest() >= course.begins[part + 1] {
             part += 1;
             trace.at[part] = run.ticks();
@@ -287,6 +294,9 @@ fn mean(values: impl Iterator<Item = f32>) -> f32 {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| args.get(i).and_then(|a| a.parse::<u32>().ok());
+    if args.first().is_some_and(|arg| arg == "above") {
+        return above(number(1).unwrap_or(0), number(2).unwrap_or(1), number(3));
+    }
     let levels = args.first().is_some_and(|arg| arg == "levels");
     let mut tasks: Vec<(Option<TrackId>, usize)> = Vec::new();
     if levels {
@@ -340,6 +350,219 @@ fn main() {
         row(audit);
     }
     report(&done.iter().collect::<Vec<_>>());
+}
+
+/// What a track asks for, as a cause of lost time names it.
+fn thing(course: &Course, loss: &Loss) -> &'static str {
+    let part = &course.parts[loss.part];
+    let loose = match part.surface {
+        Surface::Tarmac => 0,
+        Surface::Dirt => 1,
+        Surface::Ice => 2,
+    };
+    match loss.cause {
+        Cause::Pad(_) => "pads",
+        Cause::High | Cause::Low | Cause::Air => "flights",
+        Cause::Early | Cause::Late | Cause::OnIce => ["brakes", "brakes, dirt", "ice"][loose],
+        Cause::Slow | Cause::Slide | Cause::Line | Cause::Gas => {
+            ["bends", "bends, dirt", "ice"][loose]
+        }
+        Cause::Back | Cause::Rail => "mishaps",
+    }
+}
+
+const THINGS: [&str; 8] = [
+    "pads",
+    "flights",
+    "brakes",
+    "brakes, dirt",
+    "bends",
+    "bends, dirt",
+    "ice",
+    "mishaps",
+];
+
+/// What `above` finds on one track.
+struct Room {
+    name: String,
+    level: Option<u8>,
+    course: Arc<Course>,
+    /// Silver, gold's hands without pads and flying, gold, the pilot.
+    times: [f32; 4],
+    /// Of gold against the pilot, and of silver against gold.
+    losses: [Vec<Loss>; 2],
+    work: usize,
+    took: f32,
+    plan: String,
+}
+
+fn room(name: String, level: Option<u8>, track: Track, course: Arc<Course>) -> Room {
+    let fresh = Run::new(Arc::clone(&course));
+    let plain = Skill {
+        brave: false,
+        flies: false,
+        ..GOLD
+    };
+    let drive = |driver: &Driver| trace(fresh.clone(), driver, |_, _| {});
+    let [silver, clean, gold] =
+        [SKILLS[1], plain, GOLD].map(|skill| drive(&Driver::new(&course, skill)));
+    let begin = std::time::Instant::now();
+    let search = Search::new(track, fresh.clone(), gold.time.unwrap_or(0)).finish();
+    let took = begin.elapsed().as_secs_f32();
+    let (plan, best) = match search.pilot() {
+        Some((plan, _)) => (plan.to_text(), drive(&plan.driver(&course))),
+        None => (String::new(), Trace::default()),
+    };
+    let against = |mine: &Trace, theirs: &Trace| {
+        compare(&course, &mine.trail, &theirs.trail, 0.0, course.length)
+    };
+    Room {
+        losses: [against(&gold, &best), against(&silver, &gold)],
+        times: [&silver, &clean, &gold, &best].map(seconds),
+        work: search.work,
+        name,
+        level,
+        course,
+        took,
+        plan,
+    }
+}
+
+/// How far the pilot gets under gold, and by what.
+fn above(seeds: u32, first: u32, only: Option<u32>) {
+    let mut tasks: Vec<Option<TrackId>> = Vec::new();
+    for level in (0..LEVELS).filter(|&level| only.is_none_or(|only| only == u32::from(level) + 1)) {
+        tasks.extend((first..first + seeds).map(|seed| Some(TrackId { seed, level })));
+    }
+    if seeds == 0 {
+        tasks = vec![None; SERIES.len()];
+    }
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&id) = tasks.get(i) else { return };
+                    let found = if let Some(id) = id {
+                        let Some(made) = Generator::new(id).finish().0 else {
+                            continue;
+                        };
+                        let name = format!("{}.{}", id.seed, id.level + 1);
+                        room(name, Some(id.level), made.track, made.course)
+                    } else {
+                        let entry = &SERIES[i];
+                        let course = entry.track().check().expect("a track of the series");
+                        room(entry.name.clone(), None, entry.track(), Arc::new(course))
+                    };
+                    done.lock().expect("a list").push((i, found));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("a list");
+    done.sort_by_key(|row| row.0);
+    let rooms: Vec<&Room> = done.iter().map(|row| &row.1).collect();
+    println!(
+        "{:<16} silver  clean   gold  pilot   under gold   by what",
+        ""
+    );
+    for room in &rooms {
+        let [silver, clean, gold, pilot] = room.times;
+        println!(
+            "{:<16} {silver:6.2} {clean:6.2} {gold:6.2} {pilot:6.2}  {:5.2} s {:4.1}%  {}",
+            room.name,
+            gold - pilot,
+            100.0 * (1.0 - pilot / gold),
+            by_what(room, 0)
+        );
+        println!("{:<16} silver to gold: {}", "", by_what(room, 1));
+        if seeds == 0 {
+            for loss in room.losses[0].iter().take(6) {
+                let part = &room.course.parts[loss.part];
+                println!(
+                    "    {:5.2} s  {:?} at {:4.0} m, {} {}",
+                    loss.time,
+                    loss.cause,
+                    loss.along,
+                    part.piece().id,
+                    part.surface.name()
+                );
+            }
+            println!(
+                "    {} ({} ticks, {:.1} s)",
+                room.plan, room.work, room.took
+            );
+        }
+    }
+    for level in rooms
+        .iter()
+        .map(|r| r.level)
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let here: Vec<&&Room> = rooms.iter().filter(|r| r.level == level).collect();
+        let mut under: Vec<f32> = here.iter().map(|r| 1.0 - r.times[3] / r.times[2]).collect();
+        let none = under.iter().filter(|u| u.is_nan()).count();
+        under.retain(|u| !u.is_nan());
+        under.sort_by(f32::total_cmp);
+        let at = |share: f32| {
+            under
+                .get((under.len().saturating_sub(1) as f32 * share) as usize)
+                .map_or(f32::NAN, |u| 100.0 * u)
+        };
+        let share = |i: usize| {
+            let mut tops: BTreeMap<&str, usize> = BTreeMap::new();
+            for room in &here {
+                if let Some((top, _)) = sums(room, i).into_iter().max_by(|a, b| a.1.total_cmp(&b.1))
+                {
+                    *tops.entry(top).or_default() += 1;
+                }
+            }
+            let kinds = here.iter().map(|room| {
+                let sums = sums(room, i);
+                sums.values().filter(|&&time| time >= 0.1).count() as f32
+            });
+            format!(
+                "{:.1} things of 0.1 s or more, the first is {tops:?}",
+                mean(kinds)
+            )
+        };
+        println!(
+            "\nlevel {:?}: {} tracks, {none} without a pilot; under gold {:.1} / {:.1} / {:.1}%; {}",
+            level.map(|level| level + 1),
+            here.len(),
+            at(0.0),
+            at(0.5),
+            at(1.0),
+            share(0)
+        );
+        println!("  silver to gold: {}", share(1));
+        println!(
+            "  the search: {:.0} thousand ticks, {:.1} s",
+            mean(here.iter().map(|r| r.work as f32 / 1000.0)),
+            mean(here.iter().map(|r| r.took))
+        );
+    }
+}
+
+fn sums(room: &Room, i: usize) -> BTreeMap<&'static str, f32> {
+    let mut sums: BTreeMap<&str, f32> = BTreeMap::new();
+    for loss in &room.losses[i] {
+        *sums.entry(thing(&room.course, loss)).or_default() += loss.time;
+    }
+    sums
+}
+
+fn by_what(room: &Room, i: usize) -> String {
+    let sums = sums(room, i);
+    let parts: Vec<String> = THINGS
+        .iter()
+        .filter_map(|thing| Some((thing, *sums.get(thing)?)))
+        .filter(|(_, time)| time.abs() >= 0.05)
+        .map(|(thing, time)| format!("{thing} {time:.2}"))
+        .collect();
+    parts.join(", ")
 }
 
 fn seconds(trace: &Trace) -> f32 {
