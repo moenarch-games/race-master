@@ -13,7 +13,7 @@ use crate::controls::{self, Controls};
 use crate::effects::Effects;
 use crate::gpu::Gpu;
 use crate::hud::{
-    self, Building, Button, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab, Today, TourRow,
+    self, Building, Button, Goal, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab, Today, TourRow,
 };
 use crate::kit::SKINS;
 use crate::models::{self, vec3};
@@ -23,7 +23,9 @@ use crate::settings::{Setting, Settings};
 use crate::shelf::{self, Shelf};
 use crate::stage::{Coast, Coat, SUN, Shown, Stage};
 use crate::store::{self, Kept};
+use crate::telling::{Watch, Why};
 use crate::tours::{self, Log, Standing};
+use race_master_sim::account::Trail;
 use race_master_sim::car::{Controls as Pedals, Landing, Pad};
 use race_master_sim::driver::{Driver, SKILLS};
 use race_master_sim::generate::{LEVELS, TrackId};
@@ -55,7 +57,7 @@ const SPLIT: f32 = 2.6;
 pub struct Options {
     /// Which track; the first of the series without a medal otherwise.
     pub wanted: Option<Wanted>,
-    /// The machine driver of this skill holds the wheel.
+    /// The machine driver of this skill holds the wheel; one more than there are is the pilot.
     pub driven_by: Option<usize>,
     pub mount: Option<Mount>,
     /// The longest a frame may last for the game (seconds): a check whose frames take a second
@@ -85,10 +87,8 @@ impl Options {
         let series = series.filter(|&track| track < SERIES.len());
         let skill = value("drive").and_then(|name| {
             let named = |skill: &&str| skill.eq_ignore_ascii_case(&name);
-            SKILLS
-                .iter()
-                .map(|skill| skill.name)
-                .position(|s| named(&s))
+            let names = SKILLS.iter().map(|skill| skill.name);
+            names.chain([MEDAL_NAMES[4]]).position(|s| named(&s))
         });
         Self {
             wanted: text.or(own).or(day).or(seed).or(series.map(Wanted::Series)),
@@ -113,8 +113,9 @@ enum Choice {
 }
 
 impl Choice {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Next,
+        Self::Medal(4),
         Self::Medal(3),
         Self::Medal(2),
         Self::Medal(1),
@@ -196,6 +197,9 @@ pub struct Game {
     player: Option<Driven>,
     log: Vec<Pedals>,
     ghosts: Vec<Ghost>,
+    /// What the player's car did, and what the first ghost's does all the way.
+    trail: Trail,
+    watch: Option<Watch>,
     choice: Choice,
     driver: Option<Driver>,
     options: Options,
@@ -293,6 +297,8 @@ impl Game {
             player: None,
             log: Vec::new(),
             ghosts: Vec::new(),
+            trail: Trail::default(),
+            watch: None,
             choice: Choice::default(),
             driver: None,
             splits: Vec::new(),
@@ -517,8 +523,17 @@ impl Game {
         if !own && let Err(Refusal::OtherVersion) = self.records.run(fingerprint) {
             self.say("Your best here is from an older version of the game and does not count now");
         }
-        let skill = self.options.driven_by.map(|skill| SKILLS[skill]);
-        self.driver = skill.map(|skill| Driver::new(&ready.course, skill));
+        self.driver = self.options.driven_by.map(|skill| {
+            let known = match ready.wanted {
+                Wanted::Series(index) if skill == SKILLS.len() => Some(&SERIES[index]),
+                _ => None,
+            };
+            if let Some(entry) = known {
+                return entry.plan(&ready.course).driver(&ready.course);
+            }
+            // What the pilot knows of other tracks is only found while they are driven.
+            Driver::new(&ready.course, SKILLS[skill.min(SKILLS.len() - 1)])
+        });
         self.ready = Some(ready);
         self.preparing = None;
         self.start_over();
@@ -557,10 +572,7 @@ impl Game {
 
     /// Back to the start line, at once.
     fn start_over(&mut self) {
-        self.best = self.best_run().map(|run| {
-            let medals = self.medals();
-            (run.time, medals.map_or(0, |medals| medals.medal(run.time)))
-        });
+        self.best = self.best_run().map(|run| (run.time, self.medal(run.time)));
         let Some(ready) = &self.ready else { return };
         let player = Driven::new(ready.fresh.clone());
         // Ghosts drive the whole track only.
@@ -586,6 +598,7 @@ impl Game {
                 Vec3::new(0.60, 0.25, 0.08),
                 Vec3::new(0.55, 0.62, 0.68),
                 Vec3::new(0.95, 0.62, 0.05),
+                Vec3::new(0.02, 0.60, 0.70),
             ][medal - 1];
             let run = self.medal_run(medal).filter(|_| whole)?;
             Some((MEDAL_NAMES[medal].to_owned(), run, paint))
@@ -594,7 +607,7 @@ impl Game {
             Choice::Next if rival.is_some() => rival.into_iter().chain(own).collect(),
             Choice::Next => {
                 let next = self.best.map_or(1, |(_, medal)| medal + 1);
-                let next = (next <= 3).then(|| of(next)).flatten();
+                let next = (next <= 4).then(|| of(next)).flatten();
                 next.into_iter().chain(own).collect()
             }
             Choice::Medal(medal) => of(medal).into_iter().collect(),
@@ -612,6 +625,14 @@ impl Game {
             .collect();
         let shown = player.now;
         self.player = Some(player);
+        // What the first ghost does is known ahead; the same one's needs no second look.
+        let first = self.ghosts.first().map(|ghost| &ghost.recording);
+        self.watch = match (self.watch.take(), first) {
+            (Some(watch), Some(first)) if watch.is(first) => Some(watch),
+            (_, Some(first)) => Some(Watch::new(first.clone(), ready.fresh.clone())),
+            (_, None) => None,
+        };
+        self.trail.clear();
         self.log.clear();
         self.splits.clear();
         self.split = None;
@@ -624,11 +645,34 @@ impl Game {
 
     /// The run whose time is that of the medal, if there is one.
     fn medal_run(&self, medal: usize) -> Option<Recording> {
+        if medal == 4 {
+            return self.ready.as_ref()?.piloted().cloned();
+        }
         let time = self.medals()?.times[medal - 1];
         let trial = self.trial()?;
         let drivers = trial.drivers.iter().filter_map(|run| run.as_ref().ok());
         let shown = trial.shown.iter().filter_map(|run| run.as_ref().ok());
         drivers.chain(shown).find(|run| run.time == time).cloned()
+    }
+
+    /// The medal for a time here: 0 for none, 3 for gold, 4 for the pilot's.
+    fn medal(&self, ticks: u32) -> usize {
+        let pilot = self.ready.as_ref().and_then(Ready::piloted);
+        if pilot.is_some_and(|run| ticks <= run.time) {
+            return 4;
+        }
+        self.medals().map_or(0, |medals| medals.medal(ticks))
+    }
+
+    /// The time over gold, for whoever has gold.
+    fn over_gold(&self) -> Option<Goal> {
+        self.best.filter(|&(_, medal)| medal >= 3)?;
+        let search = self.ready.as_ref()?.pilot.as_ref()?;
+        Some(match search.pilot() {
+            Some((_, run)) => Goal::Time(run.time),
+            None if search.done() => Goal::None,
+            None => Goal::Learning,
+        })
     }
 
     /// The mouse was pressed at `at`.
@@ -844,6 +888,14 @@ impl Game {
             self.prepare(gpu, WORK);
         } else {
             self.try_track(build::beside(seconds));
+            if let Some(watch) = self.watch.as_mut().filter(|watch| !watch.done()) {
+                let until = Instant::now() + build::beside(seconds);
+                while !watch.done() && Instant::now() < until {
+                    watch.step(40);
+                }
+            } else {
+                self.look(build::beside(seconds));
+            }
         }
         if !self.building && self.preparing.is_none() && self.menu.is_none() {
             self.owed += seconds;
@@ -877,7 +929,7 @@ impl Game {
         }
         // Now a time is worth something, one that was driven meanwhile too.
         if let Some(run) = self.best_run() {
-            let medal = self.medals().map_or(0, |medals| medals.medal(run.time));
+            let medal = self.medal(run.time);
             self.keep_run(&run, medal);
             self.best = Some((run.time, medal));
         }
@@ -886,6 +938,38 @@ impl Game {
             .as_ref()
             .is_some_and(|player| !player.run.started());
         if waits {
+            self.start_over();
+        }
+    }
+
+    /// The pilot learns the track beside the player.
+    fn look(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        // Several views on one computer have enough to do, and a seat keeps no medals.
+        let seated = self.hud.seated();
+        let ready = self.ready.as_mut().filter(|_| !seated);
+        if !ready.is_some_and(|ready| ready.look(until)) {
+            return;
+        }
+        // Whoever was at the finish first may have been faster.
+        let ended = self.result.as_ref().filter(|result| result.medal >= 3);
+        if let Some(medal) = ended.map(|result| self.medal(result.ticks))
+            && let Some(result) = &mut self.result
+        {
+            result.medal = medal;
+        }
+        let Some((time, before)) = self.best else {
+            return;
+        };
+        let medal = self.medal(time);
+        self.best = Some((time, medal));
+        if medal > before
+            && let Some(Wanted::Day(day)) = self.ready.as_ref().map(|r| r.wanted.clone())
+        {
+            self.feats.drove(day, time, medal);
+        }
+        let waits = |player: &Driven| !player.run.started();
+        if medal >= 3 && self.player.as_ref().is_some_and(waits) {
             self.start_over();
         }
     }
@@ -1019,6 +1103,7 @@ impl Game {
         if player.run.started() {
             if player.run.finished.is_none() || events.iter().any(finished) {
                 self.log.push(pedals);
+                self.trail.note(&player.run, pedals, &events);
             }
             let tick = player.run.ticks_driven().saturating_sub(1) as usize;
             for ghost in &mut self.ghosts {
@@ -1042,6 +1127,16 @@ impl Game {
         Some(i64::from(ticks) - i64::from(theirs.unwrap_or(recording.time)))
     }
 
+    /// Where the most time went against the first ghost between two checkpoints, or on all of the way.
+    fn why(&self, from: Option<usize>, to: Option<usize>) -> Option<Why> {
+        let course = &self.ready.as_ref()?.course;
+        let gate = |number: usize| course.gates.get(number).map(|gate| gate.along);
+        let from = from.and_then(gate).unwrap_or(0.0);
+        let end = course.finish().map_or(course.length, |gate| gate.along);
+        let to = to.and_then(gate).unwrap_or(end);
+        self.watch.as_ref()?.against(&self.trail, from, to)
+    }
+
     fn happened(&mut self, event: Event, was: &Shown) {
         match event {
             Event::Split(number, ticks) => {
@@ -1049,8 +1144,9 @@ impl Game {
                     number,
                     ticks,
                     against: self.against(number, ticks),
+                    why: self.why(number.checked_sub(1), Some(number)),
                 };
-                self.splits.push(split);
+                self.splits.push(split.clone());
                 self.split = Some((split, SPLIT));
             }
             Event::Finished(ticks) => self.finish(ticks),
@@ -1094,7 +1190,13 @@ impl Game {
             number: usize::MAX,
             ticks,
             against: self.against(usize::MAX, ticks),
+            why: self.why(self.splits.len().checked_sub(1), None),
         };
+        let whom = self.ghosts.first().map(|ghost| {
+            let name = ghost.name.replace("Your", "your");
+            name.replace("The ", "the ")
+        });
+        let most = whom.zip(self.why(None, None));
         let (Some(ready), Some(player)) = (&self.ready, &self.player) else {
             return;
         };
@@ -1104,7 +1206,7 @@ impl Game {
         let whole = recording.is_some();
         let tours = self.standings();
         let before = self.best.map(|(before, _)| before);
-        let medal = self.medals().map_or(0, |medals| medals.medal(ticks));
+        let medal = self.medal(ticks);
         if self.driver.is_none()
             && let Some(run) = recording
             && before.is_none_or(|before| ticks < before)
@@ -1113,10 +1215,7 @@ impl Game {
             best = Some(before.map(|before| before - ticks));
         }
         // On an own track the new time may set the medals.
-        let medal = self
-            .medals()
-            .filter(|_| whole)
-            .map_or(0, |medals| medals.medal(ticks));
+        let medal = if whole { self.medal(ticks) } else { 0 };
         if best.is_some() {
             self.best = Some((ticks, medal));
             if let Some(run) = self.best_run() {
@@ -1140,6 +1239,7 @@ impl Game {
             medal,
             best,
             splits,
+            most,
             news,
         });
     }
@@ -1363,7 +1463,8 @@ impl Game {
             started: run.is_some_and(Run::started),
             split: self
                 .split
-                .map(|(split, left)| (split, (left * 2.0).min(1.0))),
+                .as_ref()
+                .map(|(split, left)| (split.clone(), (left * 2.0).min(1.0))),
             checkpoints: run.map_or((0, 0), |run| (run.splits.len(), run.course.checkpoints())),
             speed: self
                 .player
@@ -1372,6 +1473,7 @@ impl Game {
             progress: run.map_or(0.0, along),
             ghosts: &ghosts,
             medals: medals.map(|medals| medals.times),
+            pilot: self.over_gold(),
             best: self.best.map(|(time, _)| time),
             rival: self.ghosts.first().map_or("Nobody", |ghost| &ghost.name),
             result: self.result.as_ref(),
@@ -1524,6 +1626,16 @@ impl Game {
             "news": self.result.as_ref().map(|result| {
                 result.news.iter().map(|(line, _)| line.clone()).collect::<Vec<_>>()
             }),
+            "told": self.result.as_ref().map(|result| {
+                let whys = result.splits.iter().map(|split| &split.why);
+                let most = result.most.as_ref().map(|(_, why)| why);
+                std::iter::once(&most.cloned())
+                    .chain(whys)
+                    .map(|why| why.as_ref().map(|why| (why.ticks, why.text.clone())))
+                    .collect::<Vec<_>>()
+            }),
+            "pilot": ready.and_then(|ready| ready.piloted()).map(|run| run.time),
+            "pilot_learns": ready.and_then(|ready| ready.pilot.as_ref()).map(|search| search.share()),
             "duels": self.feats.duels(),
             "link": self.link,
             "medal": self.result.as_ref().map(|result| result.medal),
@@ -1633,6 +1745,7 @@ mod tests {
         let id = TrackId { seed: 12, level: 4 };
         assert_eq!(options.wanted, Some(Wanted::Seed(id)));
         assert_eq!(options.driven_by, Some(2));
+        assert_eq!(read(&[("drive", "pilot")]).driven_by, Some(3));
         let series = read(&[("track", "1")]).wanted;
         assert_eq!(series, Some(Wanted::Series(0)));
         assert!(read(&[("track", "0")]).wanted.is_none());

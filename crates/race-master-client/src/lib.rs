@@ -29,6 +29,7 @@ mod share;
 mod shelf;
 mod stage;
 mod store;
+mod telling;
 mod texture;
 mod tours;
 mod ui;

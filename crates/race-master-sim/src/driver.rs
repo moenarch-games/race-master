@@ -31,6 +31,11 @@ pub struct Skill {
     /// Whether they fly: come down early or late as the road wants it, with the nose at its angle.
     /// The others keep their foot on the gas.
     pub flies: bool,
+    /// The share of the road's width that they leave free on one side: on the left above nothing, on
+    /// the right below.
+    pub lean: f32,
+    /// Seconds of straight road they want behind a leap.
+    pub clear: f32,
 }
 
 /// What somebody does in the air until it is time to bring the nose to the road's angle.
@@ -74,7 +79,14 @@ pub enum Aim {
     Pass,
     /// Goes over it, straight.
     Take,
+    /// Comes to it from the side and has it under an axle for its first metres only, or for its last:
+    /// that is enough for its push, if the car is straight there.
+    ClipIn,
+    ClipOut,
 }
+
+/// Seconds of straight road that somebody who does not know the track wants behind a leap.
+const CLEAR: f32 = 0.8;
 
 /// From the slowest to the fastest: the ghosts and the medals.
 pub const SKILLS: [Skill; 3] = [
@@ -85,6 +97,8 @@ pub const SKILLS: [Skill; 3] = [
         most: 44.0,
         brave: false,
         flies: false,
+        lean: 0.0,
+        clear: CLEAR,
     },
     Skill {
         name: "Silver",
@@ -93,6 +107,8 @@ pub const SKILLS: [Skill; 3] = [
         most: 58.0,
         brave: false,
         flies: false,
+        lean: 0.0,
+        clear: CLEAR,
     },
     Skill {
         name: "Gold",
@@ -101,6 +117,8 @@ pub const SKILLS: [Skill; 3] = [
         most: 100.0,
         brave: true,
         flies: true,
+        lean: 0.0,
+        clear: CLEAR,
     },
 ];
 
@@ -137,6 +155,9 @@ pub struct Line {
 /// Off the middle of a pad a line may go this far, and it goes straight from here before it on (m).
 const ON_PAD: f32 = 1.0;
 const BEFORE_PAD: f32 = 8.0;
+/// Who only clips a pad is on it for so many metres, and its middle so far inside the edge.
+const CLIP: f32 = 6.0;
+const ON_EDGE: f32 = build::TRACK + 0.35;
 /// A pad at the side has to be worth this much (seconds): less is not sure.
 const WORTH: f32 = 0.05;
 /// Less grip than this is ice, with what everybody leaves on it.
@@ -164,8 +185,8 @@ impl Line {
         for i in 0..pads.len() {
             let before = aims[i];
             aims[i] = match before {
-                Aim::Take => Aim::Pass,
                 Aim::Pass => Aim::Take,
+                _ => Aim::Pass,
             };
             let line = Self::varied(course, &|_| *skill, &aims, speed);
             if line.too_slow().is_none() && line.time() + WORTH < best.time() {
@@ -222,11 +243,23 @@ impl Line {
                 let hard = if sides[0] > -most { sides[0] } else { sides[1] };
                 sides = [hard; 2];
             }
-            let near = pads.iter().zip(aims).find(|((pad, _), aim)| {
-                **aim != Aim::Pass && (pad.from - BEFORE_PAD..pad.to + 2.0).contains(&along)
+            let free = (sides[1] - sides[0]) * skill.lean.abs();
+            if skill.lean > 0.0 {
+                sides[0] += free;
+            } else if skill.lean < 0.0 {
+                sides[1] -= free;
+            }
+            let near = pads.iter().zip(aims).find_map(|((pad, _), aim)| {
+                let (from, to, off) = match aim {
+                    Aim::Pass => return None,
+                    Aim::Take => (pad.from - BEFORE_PAD, pad.to + 2.0, ON_PAD),
+                    Aim::ClipIn => (pad.from - 2.0, pad.from + CLIP, pad.half - ON_EDGE),
+                    Aim::ClipOut => (pad.to - CLIP, pad.to + 2.0, pad.half - ON_EDGE),
+                };
+                (from..to).contains(&along).then_some((pad, off))
             });
-            if let Some(((pad, _), _)) = near {
-                sides = [pad.middle - ON_PAD, pad.middle + ON_PAD];
+            if let Some((pad, off)) = near {
+                sides = [pad.middle - off, pad.middle + off];
             }
             room.push(sides);
             places.push(Place {
@@ -258,9 +291,15 @@ impl Line {
         line.bends();
         // A pad pushes on for a while.
         let push = (build::BOOST_TIME * 60.0 / SPACING) as usize;
-        for (pad, _) in &pads {
+        for ((pad, _), aim) in pads.iter().zip(aims) {
+            // Whoever clips a pad uses more of the angle at which it still pushes.
+            let askew = if matches!(aim, Aim::ClipIn | Aim::ClipOut) {
+                0.125
+            } else {
+                0.10
+            };
             let (from, to) = ((pad.from / SPACING) as usize, (pad.to / SPACING) as usize);
-            let caught = (from..to.min(line.places.len())).find(|&i| line.meets(i, pad));
+            let caught = (from..to.min(line.places.len())).find(|&i| line.meets(i, pad, askew));
             for place in line
                 .places
                 .iter_mut()
@@ -312,13 +351,13 @@ impl Line {
     }
 
     /// Whether a car on the line at `i` meets `pad` as the pad wants it, with something to spare.
-    fn meets(&self, i: usize, pad: &Push) -> bool {
+    fn meets(&self, i: usize, pad: &Push, most: f32) -> bool {
         const TRACK: f32 = build::TRACK;
         let place = &self.places[i];
         // The line's way out of the road's own: by how much the offset grows along it.
         let next = &self.places[(i + 1).min(self.places.len() - 1)];
         let askew = (next.offset - place.offset) / SPACING;
-        pad.under(place.offset - TRACK) && pad.under(place.offset + TRACK) && askew.abs() < 0.10
+        pad.under(place.offset - TRACK) && pad.under(place.offset + TRACK) && askew.abs() < most
     }
 
     /// The way the line goes at `i`.
@@ -349,7 +388,7 @@ impl Line {
             let gap = (i + 1..count.min(i + 4)).find(|&next| !self.places[next].paved);
             if let Some(gap) = gap {
                 let lip = gap - 1;
-                let lands = |v: f32| self.lands(lip, v, skill.flies).is_some();
+                let lands = |v: f32| self.lands(lip, v, &skill).is_some();
                 let mut speeds = (10..100).map(|v| v as f32);
                 let first = speeds.find(|&v| lands(v)).unwrap_or(90.0);
                 // From there on up, but not over a speed that comes down where nobody can go on.
@@ -366,7 +405,7 @@ impl Line {
                 // Harder than this the car sits down on its belly.
                 let holds = holds && press(v) < 240.0;
                 let flies = press(v) <= 0.5;
-                if holds && !flies || flies && self.lands(i, v, skill.flies).is_some() {
+                if holds && !flies || flies && self.lands(i, v, &skill).is_some() {
                     break;
                 }
                 v *= 0.97;
@@ -420,14 +459,14 @@ impl Line {
 
     /// Where a car that leaves the road at `i` with `speed` comes down, if that is on a road that goes
     /// on straight: as early as somebody who flies can, or with the foot on the gas.
-    fn lands(&self, i: usize, speed: f32, flies: bool) -> Option<Down> {
+    fn lands(&self, i: usize, speed: f32, skill: &Skill) -> Option<Down> {
         // Off a banked road it would come down askew.
         if !level(&self.places[i]) {
             return None;
         }
         let velocity = self.ahead(i) * speed;
         let nose = velocity.unit().1;
-        let (_, down) = self.hand(i, self.places[i].at, velocity, nose, flies)?;
+        let (_, down) = self.hand(i, self.places[i].at, velocity, nose, skill)?;
         down.clear.then_some(down)
     }
 
@@ -439,13 +478,13 @@ impl Line {
         at: Vector,
         velocity: Vector,
         nose: f32,
-        flies: bool,
+        skill: &Skill,
     ) -> Option<(Hand, Down)> {
         let hands = [Hand::Dive, Hand::Still, Hand::Glide];
-        let hands = &hands[if flies { 0 } else { 2 }..];
+        let hands = &hands[if skill.flies { 0 } else { 2 }..];
         let mut any = None;
         for &hand in hands {
-            if let Some(down) = self.fly(i, at, velocity, nose, hand) {
+            if let Some(down) = self.fly(i, at, velocity, (nose, hand), skill.clear) {
                 if down.clear {
                     return Some((hand, down));
                 }
@@ -462,8 +501,8 @@ impl Line {
         i: usize,
         mut at: Vector,
         mut velocity: Vector,
-        mut nose: f32,
-        hand: Hand,
+        (mut nose, hand): (f32, Hand),
+        clear: f32,
     ) -> Option<Down> {
         const DT: f32 = 0.04;
         let from = at;
@@ -507,7 +546,7 @@ impl Line {
             if under + 1 == self.places.len() || falls > 0.42 * speed {
                 return None;
             }
-            let clear = under + (speed * 0.8 / SPACING) as usize;
+            let clear = under + (speed * clear / SPACING) as usize;
             let clear = &self.places[under..clear.min(self.places.len())];
             let beside = self.places[i].offset;
             let clear = clear.iter().all(|p| {
@@ -543,10 +582,10 @@ impl Line {
                 place.paved && v * v * (place.lift + build::DOWNFORCE) + G * place.up.1 < 0.0;
             let edge = place.paved && self.places.get(i + 1).is_some_and(|next| !next.paved);
             if i >= down && (crest || edge) {
-                let flies = skills[i].flies;
-                if let Some(new) = self.lands(i, v, flies) {
+                let skill = &skills[i];
+                if let Some(new) = self.lands(i, v, skill) {
                     down = new.place;
-                    lost = if flies { 0.0 } else { new.lost };
+                    lost = if skill.flies { 0.0 } else { new.lost };
                 }
             }
             if i >= down {
@@ -673,7 +712,8 @@ impl Driver {
             i += 1;
         }
         let (nose, flight) = (motion.ahead().1, motion.velocity.unit().1);
-        let Some((hand, down)) = line.hand(i, motion.position, motion.velocity, nose, true) else {
+        let Some((hand, down)) = line.hand(i, motion.position, motion.velocity, nose, &self.skill)
+        else {
             return foot(build::NOSE_UP);
         };
         // The nose nears where it is held by the same share in every moment, and lags behind a flight

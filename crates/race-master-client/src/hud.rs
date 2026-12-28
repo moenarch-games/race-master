@@ -9,6 +9,7 @@ use crate::controls::{self, Controls};
 use crate::models;
 use crate::prepare::LEVEL_NAMES;
 use crate::settings::{Setting, Settings};
+use crate::telling::Why;
 use crate::ui::{self, CAP_HEIGHT, Item, advance};
 use race_master_sim::replay::clock;
 use render_engine::glam::{Vec2, Vec3, Vec4};
@@ -122,11 +123,13 @@ pub fn level_name(level: u8) -> &'static str {
 }
 
 /// How a checkpoint was passed: its number, the time, and the ticks against the ghost.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Split {
     pub number: usize,
     pub ticks: u32,
     pub against: Option<i64>,
+    /// Where the most of it came from since the checkpoint before.
+    pub why: Option<Why>,
 }
 
 /// What a finished run came to.
@@ -137,8 +140,20 @@ pub struct Result {
     /// It is the player's best, by so many ticks if there was one before.
     pub best: Option<Option<u32>>,
     pub splits: Vec<Split>,
+    /// Whom it is compared with, and the place of the whole track where the most time went.
+    pub most: Option<(String, Why)>,
     /// What it means for the challenge, the tour or the day, and whether that is something won.
     pub news: Vec<(String, bool)>,
+}
+
+/// How far it is with the time over gold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    /// The pilot still learns the track.
+    Learning,
+    Time(u32),
+    /// Nothing sure was found under gold.
+    None,
 }
 
 pub struct Shown<'a> {
@@ -157,6 +172,8 @@ pub struct Shown<'a> {
     pub ghosts: &'a [(Vec3, f32)],
     /// The medal times from bronze to gold.
     pub medals: Option<[u32; 3]>,
+    /// The time over gold, for whoever has gold.
+    pub pilot: Option<Goal>,
     pub best: Option<u32>,
     pub rival: &'a str,
     pub result: Option<&'a Result>,
@@ -198,14 +215,17 @@ const RAISED: Vec4 = Vec4::new(0.030, 0.052, 0.062, 0.95);
 const LIT: Vec4 = Vec4::new(0.075, 0.13, 0.15, 0.98);
 const AHEAD: Vec4 = Vec4::new(0.05, 0.62, 0.42, 1.0);
 const BEHIND: Vec4 = Vec4::new(0.85, 0.20, 0.06, 1.0);
-/// Nothing, bronze, silver, gold.
-const MEDALS: [Vec4; 4] = [
+/// How wide the finish's panel is.
+const RESULT: f32 = 600.0;
+/// Nothing, bronze, silver, gold, and the pilot's.
+const MEDALS: [Vec4; 5] = [
     Vec4::new(0.08, 0.10, 0.11, 1.0),
     Vec4::new(0.46, 0.19, 0.06, 1.0),
     Vec4::new(0.52, 0.58, 0.62, 1.0),
     Vec4::new(0.92, 0.58, 0.07, 1.0),
+    Vec4::new(0.03, 0.55, 0.62, 1.0),
 ];
-pub const MEDAL_NAMES: [&str; 4] = ["No medal", "Bronze", "Silver", "Gold"];
+pub const MEDAL_NAMES: [&str; 5] = ["No medal", "Bronze", "Silver", "Gold", "Pilot"];
 
 fn accent() -> Vec4 {
     models::ORANGE.extend(1.0)
@@ -239,6 +259,11 @@ impl Hud {
             split,
             ..Self::default()
         }
+    }
+
+    /// Whether it is one view of several.
+    pub fn seated(&self) -> bool {
+        self.split
     }
 
     pub fn items(&self) -> &[Item] {
@@ -360,7 +385,7 @@ impl Hud {
     }
 
     fn driving(&mut self, shown: &Shown, size: Vec2) {
-        self.track(shown);
+        self.track(shown, size);
         if !self.split {
             self.buttons_beside(shown, size);
         }
@@ -378,17 +403,23 @@ impl Hud {
         }
     }
 
-    fn track(&mut self, shown: &Shown) {
+    fn track(&mut self, shown: &Shown, size: Vec2) {
         let s = self.scale;
         let at = Vec2::splat(18.0 * s);
-        let wide = self.wide(shown.name, 25.0).max(self.wide(shown.note, 14.0)) + 36.0 * s;
+        let mut wide = self.wide(shown.name, 25.0).max(self.wide(shown.note, 14.0)) + 36.0 * s;
+        let mut note = shown.note;
+        // The finish needs the middle, and a long note would end under it.
+        if shown.result.is_some() && at.x + wide > (size.x - RESULT * s) / 2.0 {
+            wide = self.wide(shown.name, 25.0) + 36.0 * s;
+            note = "";
+        }
         let panel = Vec2::new(wide, 60.0 * s);
         self.rect(at, panel, 6.0, PANEL);
         self.rect(at, Vec2::new(5.0 * s, panel.y), 2.0, accent());
         let left = at.x + 18.0 * s;
         let line = |y: f32| Vec2::new(left, at.y + y * s);
         self.text(shown.name, line(22.0), 25.0, INK, Side::Left);
-        self.text(shown.note, line(45.0), 14.0, FADED, Side::Left);
+        self.text(note, line(45.0), 14.0, FADED, Side::Left);
     }
 
     fn buttons_beside(&mut self, shown: &Shown, size: Vec2) {
@@ -435,10 +466,24 @@ impl Hud {
         let s = self.scale;
         let at = Vec2::new(18.0 * s, 88.0 * s);
         let row = 25.0 * s;
-        let panel = Vec2::new(196.0 * s, 5.0 * row + 14.0 * s);
+        let rows = if shown.pilot.is_some() { 6.0 } else { 5.0 };
+        let panel = Vec2::new(196.0 * s, rows * row + 14.0 * s);
         self.rect(at, panel, 6.0, PANEL);
         let (left, right) = (at.x + 18.0 * s, at.x + panel.x - 16.0 * s);
         let mut y = at.y + 7.0 * s + row / 2.0;
+        if let Some(goal) = shown.pilot {
+            let (time, beaten) = match goal {
+                Goal::Learning => ("learning".to_owned(), true),
+                Goal::Time(time) => (clock(time), shown.best.is_some_and(|best| best <= time)),
+                Goal::None => ("none here".to_owned(), true),
+            };
+            self.medal(Vec2::new(left, y), 6.0, 4);
+            let color = if beaten { FADED } else { INK };
+            let name = Vec2::new(left + 16.0 * s, y);
+            self.text(MEDAL_NAMES[4], name, 15.0, color, Side::Left);
+            self.text(&time, Vec2::new(right, y), 16.0, color, Side::Right);
+            y += row;
+        }
         for medal in (1..=3).rev() {
             let time = medals[medal - 1];
             let beaten = shown.best.is_some_and(|best| best <= time);
@@ -497,10 +542,18 @@ impl Hud {
                 self.rect(at, mark, 2.0, color);
             }
         }
-        if let Some((split, share)) = shown.split {
+        if let Some((split, share)) = &shown.split {
+            let share = *share;
             let at = Vec2::new(size.x / 2.0, 118.0 * s);
             let panel = Vec2::new(178.0 * s, 62.0 * s);
             self.rect(at - panel / 2.0, panel, 6.0, faint(PANEL, share));
+            if let Some(why) = &split.why {
+                let line = format!("{}  {}", difference(why.ticks), why.text);
+                let below = at + Vec2::new(0.0, 48.0 * s);
+                let panel = Vec2::new(self.wide(&line, 16.0) + 28.0 * s, 28.0 * s);
+                self.rect(below - panel / 2.0, panel, 5.0, faint(PANEL, share));
+                self.text(&line, below, 16.0, faint(INK, share), Side::Middle);
+            }
             let up = Vec2::new(0.0, 13.0 * s);
             self.digits(&clock(split.ticks), at - up, 21.0, faint(INK, share));
             if let Some(against) = split.against {
@@ -568,9 +621,10 @@ impl Hud {
     fn result(&mut self, shown: &Shown, result: &Result, size: Vec2) {
         let s = self.scale;
         let row = 26.0 * s;
-        let news = result.news.len() as f32 * 24.0 * s;
+        let most = usize::from(result.most.is_some());
+        let news = (result.news.len() + most) as f32 * 24.0 * s;
         let rows = result.splits.len() as f32 * row;
-        let panel = Vec2::new(500.0 * s, 254.0 * s + rows + news);
+        let panel = Vec2::new(RESULT * s, 254.0 * s + rows + news);
         let at = Vec2::new((size.x - panel.x) / 2.0, 40.0 * s).round();
         self.rect(at, panel, 8.0, Vec4::new(0.006, 0.013, 0.018, 0.95));
         self.click(at, panel, Button::Panel);
@@ -619,8 +673,21 @@ impl Hud {
             let color = if *won { accent() } else { INK };
             self.text(line, Vec2::new(middle, y), 16.0, color, Side::Middle);
         }
+        if let Some((whom, why)) = &result.most {
+            y += 24.0 * s;
+            let (what, color) = if why.ticks < 0 {
+                ("won", AHEAD)
+            } else {
+                ("lost", BEHIND)
+            };
+            let time = why.ticks.unsigned_abs();
+            let (whole, rest) = (time / 100, time % 100);
+            let line = format!("Most {what} to {whom}, {whole}.{rest:02} s. {}", why.text);
+            let line = line.replace("won to", "won from");
+            self.text(&line, Vec2::new(middle, y), 16.0, color, Side::Middle);
+        }
         y += 32.0 * s;
-        let (left, right) = (at.x + 60.0 * s, at.x + panel.x - 60.0 * s);
+        let (left, right) = (at.x + 34.0 * s, at.x + panel.x - 34.0 * s);
         for split in &result.splits {
             let label = if split.number == usize::MAX {
                 "Finish".to_owned()
@@ -628,6 +695,11 @@ impl Hud {
                 format!("Checkpoint {}", split.number + 1)
             };
             self.text(&label, Vec2::new(left, y), 16.0, FADED, Side::Left);
+            if let Some(why) = &split.why {
+                let line = format!("{}  {}", difference(why.ticks), why.text);
+                let place = Vec2::new(left + 116.0 * s, y);
+                self.text(&line, place, 14.0, FADED, Side::Left);
+            }
             let time = Vec2::new(right - 82.0 * s, y);
             self.text(&clock(split.ticks), time, 16.0, INK, Side::Right);
             if let Some(against) = split.against {
@@ -920,7 +992,16 @@ mod tests {
             ticks: 5000,
             medal: 3,
             best: Some(Some(12)),
-            splits: Vec::new(),
+            splits: vec![Split {
+                number: 0,
+                ticks: 2000,
+                against: Some(31),
+                why: Some(Why {
+                    text: "Icy left bank: braked on the ice".to_owned(),
+                    ticks: 27,
+                }),
+            }],
+            most: None,
             news: vec![("Breakwaters is open".to_owned(), true)],
         };
         for (size, density) in [
@@ -948,6 +1029,7 @@ mod tests {
                         progress: 0.4,
                         ghosts: &[(Vec3::ONE, 0.5)],
                         medals: Some([3, 2, 1]),
+                        pilot: Some(Goal::Time(1)),
                         best: None,
                         rival: "Gold",
                         result: Some(&result),
@@ -1039,6 +1121,7 @@ mod tests {
                         progress: 0.0,
                         ghosts: &[],
                         medals: None,
+                        pilot: None,
                         best: None,
                         rival: "",
                         result: None,

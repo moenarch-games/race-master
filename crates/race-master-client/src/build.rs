@@ -1221,10 +1221,10 @@ impl Builder {
             if trial.done() {
                 for ((pad, side), aim) in course.pads().iter().zip(&trial.aims) {
                     let text = match (side, aim) {
-                        (Side::Middle, Aim::Take) => continue,
                         (Side::Middle, Aim::Pass) => "Gold is faster without this pad",
-                        (_, Aim::Take) => "Gold goes for this pad",
+                        (Side::Middle, _) => continue,
                         (_, Aim::Pass) => "Not worth it: Gold leaves this pad",
+                        _ => "Gold goes for this pad",
                     };
                     notes.push(Note {
                         at: vec3(course.at(pad.from).at) + Vec3::Y * 6.0,

@@ -237,8 +237,14 @@ impl Attempt {
 
     /// One tick; the result once it is over.
     pub fn tick(&mut self) -> Option<Result<(), Trouble>> {
+        self.tick_with(|_| {})
+    }
+
+    /// One tick in which `meddle` changes what the driver does.
+    pub fn tick_with(&mut self, meddle: impl Fn(&mut Controls)) -> Option<Result<(), Trouble>> {
         let motion = self.run.motion();
-        let controls = self.driver.drive(&self.run.car, &motion);
+        let mut controls = self.driver.drive(&self.run.car, &motion);
+        meddle(&mut controls);
         self.controls.push(controls);
         for event in self.run.tick(controls) {
             match event {

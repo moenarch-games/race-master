@@ -1,5 +1,6 @@
 //! The simulation. It draws nothing, reads no input and knows no clock.
 
+pub mod account;
 pub mod car;
 pub mod driver;
 pub mod edit;
@@ -9,6 +10,7 @@ pub mod hash;
 pub mod math;
 pub mod medals;
 pub mod piece;
+pub mod pilot;
 pub mod proving;
 pub mod replay;
 pub mod run;

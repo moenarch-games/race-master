@@ -137,6 +137,22 @@ are listed as open.
 - **What makes a run count, and what does going back cost?** Now: every checkpoint in order; back at a
   checkpoint the car has the speed it passed it with, and only the lost time counts. In the sea it goes
   back by itself. *Recommended:* keep.
+- **What is over gold?** Now: a fourth time, the pilot's, between 2 and 14 % under gold. The pilot is a machine
+  driver who knows the track: it has tried every part of it on its own. "Pilot", as the one who brings ships
+  through waters they do not know, is a word of this coast; no other game's. It opens nothing and is needed for
+  nothing. *Recommended:* keep one time over gold and no more; what a person finds beyond it is what
+  challenges are for. If the owner finds the name unclear, change the name only.
+- **When does the pilot show?** Now: its time stands in the list from gold on, and its ghost comes next then;
+  whoever asks for its ghost has it at any time. *Recommended:* keep; a fourth number is only one more
+  worry for somebody who wants bronze.
+- **Does the pilot learn every track?** Now: yes but for one's own while they are built, where every edit would
+  send it back to school and gold may be the builder's own time. If nothing sure is found under gold, there
+  is no fourth time on that track and the list says so. *Recommended:* keep; let it learn own tracks when they
+  are sent, as it does for whoever opens the link.
+- **Does the game say where time was lost?** Now: yes, at every checkpoint and at the finish, one place for each
+  stretch and what was done there, against the first ghost. It says what was, not what to do. *Recommended:*
+  keep it to one place; ask two players whether they looked there on the next try, and if it is too much
+  beside the road at speed, leave it to the finish.
 - **What are the medals?** Now: the times of three machine drivers. Only the gold one leaves its way for pads
   where that pays and flies its car in the air, and no track is given out on which it does not. So bronze is
   careful driving, silver clean driving, and gold takes the braver line too. *Recommended:* watch how often gold is reached and move the
