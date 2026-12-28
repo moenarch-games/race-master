@@ -14,6 +14,7 @@ if (params.get("renderer") === "webgl2") { source.searchParams.set("renderer", "
 
 splitScreen({
   maxPlayers: 4,
+  tilt: { left: "ArrowLeft", right: "ArrowRight" },
   title: "Race Master · Fastest time",
   source,
   buttons: [

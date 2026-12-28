@@ -52,7 +52,9 @@ Choose **Players** before the round. Players 1 and 2 can use the keyboard or pho
 
 Choose **Start together** once all views and required phones are ready. If a controller disconnects during play, everyone pauses. Pair a replacement or use the keyboard for the first two seats. Restart to change the player count. Phones stay paired until their seats are removed.
 
-The web build uses Node 24 and the [pinned browser controller](https://github.com/moritzbrantner/multiplayer-setup-service/blob/1c8ebf7249fc12dd1b66e4bd6e64a924f46de63a/docs/adr/phone-controllers.md). Phone pairing needs signaling and a direct WebRTC connection. Keyboard play works without a signaling service. The computer renders every view. Reduce the player count if the game runs slowly.
+On a phone, hold **Drive** and slide between the steering buttons. On HTTPS, choose **Enable tilt** while holding the phone comfortably. **Recenter** sets a new neutral angle. Manual steering takes priority. If motion is unavailable, the buttons still work.
+
+The web build uses Node 24 and the [pinned browser controller](https://github.com/moritzbrantner/phone-controller/tree/81abe4770c2917001258283803d91ebbdc63fb17). Phone pairing needs signaling and a direct WebRTC connection. Keyboard play works without a signaling service. The computer renders every view. Reduce the player count if the game runs slowly.
 
 ## How to play
 
