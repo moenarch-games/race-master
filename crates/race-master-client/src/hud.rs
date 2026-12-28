@@ -215,6 +215,8 @@ const RAISED: Vec4 = Vec4::new(0.030, 0.052, 0.062, 0.95);
 const LIT: Vec4 = Vec4::new(0.075, 0.13, 0.15, 0.98);
 const AHEAD: Vec4 = Vec4::new(0.05, 0.62, 0.42, 1.0);
 const BEHIND: Vec4 = Vec4::new(0.85, 0.20, 0.06, 1.0);
+/// How wide the finish's panel is.
+const RESULT: f32 = 600.0;
 /// Nothing, bronze, silver, gold, and the pilot's.
 const MEDALS: [Vec4; 5] = [
     Vec4::new(0.08, 0.10, 0.11, 1.0),
@@ -383,7 +385,7 @@ impl Hud {
     }
 
     fn driving(&mut self, shown: &Shown, size: Vec2) {
-        self.track(shown);
+        self.track(shown, size);
         if !self.split {
             self.buttons_beside(shown, size);
         }
@@ -401,17 +403,23 @@ impl Hud {
         }
     }
 
-    fn track(&mut self, shown: &Shown) {
+    fn track(&mut self, shown: &Shown, size: Vec2) {
         let s = self.scale;
         let at = Vec2::splat(18.0 * s);
-        let wide = self.wide(shown.name, 25.0).max(self.wide(shown.note, 14.0)) + 36.0 * s;
+        let mut wide = self.wide(shown.name, 25.0).max(self.wide(shown.note, 14.0)) + 36.0 * s;
+        let mut note = shown.note;
+        // The finish needs the middle, and a long note would end under it.
+        if shown.result.is_some() && at.x + wide > (size.x - RESULT * s) / 2.0 {
+            wide = self.wide(shown.name, 25.0) + 36.0 * s;
+            note = "";
+        }
         let panel = Vec2::new(wide, 60.0 * s);
         self.rect(at, panel, 6.0, PANEL);
         self.rect(at, Vec2::new(5.0 * s, panel.y), 2.0, accent());
         let left = at.x + 18.0 * s;
         let line = |y: f32| Vec2::new(left, at.y + y * s);
         self.text(shown.name, line(22.0), 25.0, INK, Side::Left);
-        self.text(shown.note, line(45.0), 14.0, FADED, Side::Left);
+        self.text(note, line(45.0), 14.0, FADED, Side::Left);
     }
 
     fn buttons_beside(&mut self, shown: &Shown, size: Vec2) {
@@ -616,7 +624,7 @@ impl Hud {
         let most = usize::from(result.most.is_some());
         let news = (result.news.len() + most) as f32 * 24.0 * s;
         let rows = result.splits.len() as f32 * row;
-        let panel = Vec2::new(600.0 * s, 254.0 * s + rows + news);
+        let panel = Vec2::new(RESULT * s, 254.0 * s + rows + news);
         let at = Vec2::new((size.x - panel.x) / 2.0, 40.0 * s).round();
         self.rect(at, panel, 8.0, Vec4::new(0.006, 0.013, 0.018, 0.95));
         self.click(at, panel, Button::Panel);

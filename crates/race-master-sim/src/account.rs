@@ -63,7 +63,10 @@ impl Trail {
             let frame = course.at(along);
             along = (along + (at - frame.at).dot(frame.ahead)).clamp(0.0, course.length);
         }
-        if (along - run.car.along).abs() > 12.0 && !run.car.flying() {
+        // Put back or thrown far, the car is where its wheels say, if that is nearer. They are not
+        // believed blindly: at the front of a very long piece their place stands still for some metres.
+        let off = |along: f32| (at - course.at(along).at).length();
+        if off(run.car.along) + 4.0 < off(along) {
             along = run.car.along;
         }
         let mut moment = Moment {

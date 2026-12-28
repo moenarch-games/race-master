@@ -81,8 +81,13 @@ fn most(course: &Course, losses: &[Loss]) -> Option<Why> {
     let there = losses.iter().filter(|loss| loss.part == part);
     let first = there.max_by(|a, b| (a.time * sign).total_cmp(&(b.time * sign)))?;
     let what = done(first.cause)[usize::from(sign < 0.0)];
+    let mut place = place(&course.parts[part]);
+    // Not the pad, but the road it lies on.
+    if course.parts[part].pads().next().is_some() && !matches!(first.cause, Cause::Pad(_)) {
+        "At the pad".clone_into(&mut place);
+    }
     Some(Why {
-        text: format!("{}: {what}", place(&course.parts[part])),
+        text: format!("{place}: {what}"),
         ticks: (time * 100.0).round() as i64,
     })
 }
@@ -199,6 +204,17 @@ mod tests {
         };
         let won = other.against(&trail(&fresh, &gold), 0.0, length);
         assert_eq!(won.expect("a reason").text, "Pad on the left: met it");
+        let loss = |cause| Loss {
+            cause,
+            part: 2,
+            along: 140.0,
+            time: 0.4,
+        };
+        let braked = most(&fresh.course, &[loss(Cause::Early)]);
+        assert_eq!(
+            braked.expect("a reason").text,
+            "At the pad: braked too soon"
+        );
     }
 
     #[test]

@@ -74,7 +74,10 @@ fn a_pad_that_was_left_pays_for_the_whole_straight_behind_it() {
     };
     let (losses, time) = between(&track, [meek, GOLD]);
     let pads = lost(&losses, |cause| matches!(cause, Cause::Pad(_)));
-    assert!(time > 0.1 && pads > 0.8 * time, "{pads} of {time}");
+    assert!(
+        time > 0.1 && pads > 0.8 * time,
+        "{pads} of {time}: {losses:?}"
+    );
     assert_eq!(losses[0].part, 2);
 }
 

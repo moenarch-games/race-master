@@ -951,6 +951,13 @@ impl Game {
         if !ready.is_some_and(|ready| ready.look(until)) {
             return;
         }
+        // Whoever was at the finish first may have been faster.
+        let ended = self.result.as_ref().filter(|result| result.medal >= 3);
+        if let Some(medal) = ended.map(|result| self.medal(result.ticks))
+            && let Some(result) = &mut self.result
+        {
+            result.medal = medal;
+        }
         let Some((time, before)) = self.best else {
             return;
         };
