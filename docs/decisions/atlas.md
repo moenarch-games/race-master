@@ -137,7 +137,7 @@ are listed as open.
 - **What makes a run count, and what does going back cost?** Now: every checkpoint in order; back at a
   checkpoint the car has the speed it passed it with, and only the lost time counts. In the sea it goes
   back by itself. *Recommended:* keep.
-- **What is over gold?** Now: a fourth time, the pilot's, between 2 and 13 % under gold. The pilot is a machine
+- **What is over gold?** Now: a fourth time, the pilot's, between 2 and 14 % under gold. The pilot is a machine
   driver who knows the track: it has tried every part of it on its own. "Pilot", as the one who brings ships
   through waters they do not know, is a word of this coast; no other game's. It opens nothing and is needed for
   nothing. *Recommended:* keep one time over gold and no more; what a person finds beyond it is what

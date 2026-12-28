@@ -101,8 +101,8 @@ Bronze is careful driving, silver clean driving, and gold takes the braver line.
 bend as well as any other. **The pilot** has tried every part of the track on its own and knows how much each
 one bears, which pad is worth a detour, and which is enough to be touched at its corner. Its time shows once
 you have gold, and its ghost is the next one then (G has it any time). On the ten tracks it is there from the
-start; on a track from a seed it learns while you drive, some seconds long, and it learns the same for
-everybody. Its run is driven like yours, and it has to come through with an unsteady hand too: a time that is
+start; on a track from a seed it learns while you drive, for the first minute or so, and it learns the same
+for everybody. Its run is driven like yours, and it has to come through with an unsteady hand too: a time that is
 only luck is not asked for.
 
 ## What to drive next

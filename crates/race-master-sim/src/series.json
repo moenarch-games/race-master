@@ -2,101 +2,121 @@
   {
     "name": "Low Tide",
     "note": "Long bends, and pads beside the way",
+    "pilot": "j958ja58ja58j958j958j958ja28ja28j938j938j958j958j958j958j958j958j958j958j958.011",
     "text": "t1g02000080000014p0820t0r21e2nn78t0c2g80g3gnd886g404b0",
     "times": [
       2958,
       2336,
-      1957
+      1957,
+      1883
     ]
   },
   {
     "name": "Lighthouse Road",
     "note": "Over the hill, and pads where the bends do not lead",
+    "pilot": "p958pa58pa58p958p958p958p958p958p958p958p958p958p958p958p958p958p958p958p958p958p958p958.11",
     "text": "t1g02000070000014a0a2nn10t3wg208821a2n510j1c1g48h34cj080a3",
     "times": [
       3247,
       2603,
-      2219
+      2219,
+      2097
     ]
   },
   {
     "name": "Sandbar",
     "note": "Dips and humps, a chicane, a pad on the wrong side",
+    "pilot": "p858p858p858p858p558p558p858p568p568p858p858t858t858pa58pa58p858p858p858p858p858p858p858.201",
     "text": "t1g020000400000156081ragn5081r400d262sh78rjcd8460b0cfj08c5a22100fx",
     "times": [
       3554,
       2811,
-      2481
+      2481,
+      2276
     ]
   },
   {
     "name": "Dune Run",
     "note": "The first dirt: brake into the bend",
+    "pilot": "pa58pa58pa58pa54pa54pa58pa58pa58pa58ta48ta48pa58p748y748y778t978ya58za58za58ya58pa58.10",
     "text": "t1g02000040000010p4rjg70ga0e2rn0ra1a2g01440e10238a0cb0908re0",
     "times": [
       4402,
       3552,
-      3108
+      3108,
+      2717
     ]
   },
   {
     "name": "First Flight",
     "note": "Two jumps: brake to come down, gas to land",
+    "pilot": "j858j858e858e858j858j858j858j568j568j874j874j858j858j858j858j858j858j858j858j858j858j858j858j858j858j858.0131",
     "text": "t1g0200006000001154t2r11800g11g117gn48620s1p10m6r3gcc0h1aggg9ae4432a2100c9",
     "times": [
       4490,
       3725,
-      3328
+      3328,
+      3220
     ]
   },
   {
     "name": "First Frost",
     "note": "The first ice: be slow before it",
+    "pilot": "e858e558e558j858j858j838j538e558e858e858e858e858e858e858e858j858za58ma58j858j858e858e858e858e858e858e858e858e858e858.33010",
     "text": "t1g02000060000010sgn48t242085sg60c3wg208c5b211g144724hg0w424krb4422a2n50rjgp9884g405rg",
     "times": [
       4668,
       3822,
-      3430
+      3430,
+      3255
     ]
   },
   {
     "name": "Harbour Wall",
     "note": "A wall, and a leap onto the road's far side",
+    "pilot": "pa58ta58ya58ta58ta58ya58pa58ta58pa58pa58pa58pa58pa58p478p478pa58pa58pa58pa58pa58pa58pa58pa58pa58pa58pa58pa58pa58pa58.0111",
     "text": "t1g02000060000010n162m12g1gnc886c23021m0w50828y00308fj08830m22e8h34g20348",
     "times": [
       4958,
       3949,
-      3330
+      3330,
+      3054
     ]
   },
   {
     "name": "Cold Reach",
     "note": "Leaps into a bend and uphill, and an icy bank",
+    "pilot": "p858p858t868t868p858p858p858p858za58t858r858p858p858p858p858p858p858p838p838p858p858p858p858p858p858p858p858.313",
     "text": "t1g0200005000001440akg1282gnd84683k4w8608fgn8844844y2n10rhgg90w0r20jkgh7ra44202g8",
     "times": [
       5487,
       4513,
-      3927
+      3927,
+      3649
     ]
   },
   {
     "name": "Riptide",
     "note": "Out of a loop and into the air",
+    "pilot": "p858p858t858za58p858p858p758p772p872p858t868t868p858p858p578p578p858p868t884y594t578j858j858p858p858p858.2211",
     "text": "t1g020000800000103hmg8b645302149r308606184281r44844w1r6408gn4882g1rc",
     "times": [
       4845,
       4090,
-      3513
+      3513,
+      3106
     ]
   },
   {
     "name": "Storm Surge",
     "note": "Two loops on one pad, and a leap out of the third",
+    "pilot": "pa58pa58pa58pa28pa28pa58pa58pa58ta58ta58pa58pa58p728p952pa82ta58ya58ta58pa88ta88pa58p728p728pa58pa58pa58pa58.103311",
     "text": "t1g0200007000001450821w0rj0c11b1cagm4087h70e10j5m5j221318g0gf8am4320202z0",
     "times": [
       5415,
       4383,
-      3768
+      3768,
+      3448
     ]
   }
 ]
