@@ -21,18 +21,23 @@ const GOLD: Skill = SKILLS[SKILLS.len() - 1];
 const LEAST: f32 = 0.40;
 const GRIP: f32 = 0.03;
 const WIDTH: f32 = 0.1;
-/// The most steps of each.
-const MOST: [i8; 2] = [31, 10];
+const LEAN: f32 = 0.15;
+const CLEAR: f32 = 0.1;
+/// A hand's steps: of the grip, of the width, to which side it leans (5 is neither), and how much
+/// road it wants behind a leap. The most of each.
+type Hand = [i8; 4];
+const MOST: Hand = [31, 10, 10, 8];
 /// The steps that the gold driver's skill comes to.
-const AT_SIGHT: [i8; 2] = [14, 8];
+const AT_SIGHT: Hand = [14, 8, 5, 8];
+const AIMS: [Aim; 4] = [Aim::Pass, Aim::Take, Aim::ClipIn, Aim::ClipOut];
 /// The digits of a plan's text.
 const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 /// What the pilot knows about a track.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// For each part of the course, how much of the grip and of the width it takes, in steps.
-    pub hands: Vec<[i8; 2]>,
+    /// For each part of the course, how it is driven.
+    hands: Vec<Hand>,
     /// What it does about each pad.
     pub aims: Vec<Aim>,
 }
@@ -50,10 +55,12 @@ impl Plan {
     #[must_use]
     pub fn driver(&self, course: &Course) -> Driver {
         let of = |along: f32| {
-            let [grip, width] = self.hands[course.find(along).0];
+            let [grip, width, lean, clear] = self.hands[course.find(along).0];
             Skill {
                 grip: LEAST + GRIP * f32::from(grip),
                 width: WIDTH * f32::from(width),
+                lean: LEAN * f32::from(lean - AT_SIGHT[2]),
+                clear: CLEAR * f32::from(clear),
                 ..GOLD
             }
         };
@@ -63,7 +70,7 @@ impl Plan {
         }
     }
 
-    /// Two digits for each part, a dot, and one for each pad.
+    /// Four digits for each part, a dot, and one for each pad.
     #[must_use]
     pub fn to_text(&self) -> String {
         let digit = |step: i8| char::from(DIGITS[step.clamp(0, 31) as usize]);
@@ -71,7 +78,7 @@ impl Plan {
         let aims = self
             .aims
             .iter()
-            .map(|&aim| digit(i8::from(aim == Aim::Take)));
+            .map(|&aim| digit(AIMS.iter().position(|&a| a == aim).unwrap_or(0) as i8));
         hands.chain(['.']).chain(aims).collect()
     }
 
@@ -87,9 +94,10 @@ impl Plan {
             steps.collect::<Option<Vec<i8>>>()
         };
         let (hands, aims) = (digits(hands)?, digits(aims)?);
-        let fits = hands.len() == 2 * course.parts.len() && aims.len() == course.pads().len();
-        let hands = hands.chunks_exact(2).map(|pair| [pair[0], pair[1].min(10)]);
-        let aim = |&step: &i8| if step == 0 { Aim::Pass } else { Aim::Take };
+        let fits = hands.len() == 4 * course.parts.len() && aims.len() == course.pads().len();
+        let hands = hands.chunks_exact(4);
+        let hands = hands.map(|steps| [0, 1, 2, 3].map(|i| steps[i].min(MOST[i])));
+        let aim = |&step: &i8| AIMS[step as usize % AIMS.len()];
         fits.then(|| Self {
             hands: hands.collect(),
             aims: aims.iter().map(aim).collect(),
@@ -101,11 +109,11 @@ impl Plan {
 #[derive(Clone, Copy, Debug)]
 enum Try {
     /// Everywhere, or on one surface: so many steps above sight.
-    All(Option<Surface>, [i8; 2]),
-    /// The other thing about a pad.
-    Flip(usize),
+    All(Option<Surface>, Hand),
+    /// Something else about a pad.
+    Pad(usize, Aim),
     /// So many steps more on a part and what leads to it.
-    Part(usize, [i8; 2]),
+    Part(usize, Hand),
 }
 
 /// A plan and what came of it.
@@ -163,13 +171,13 @@ impl Search {
         let mut tries = VecDeque::new();
         for width in [0, 1, 2] {
             for grip in [0, 2, 4, 6, 8] {
-                tries.push_back(Try::All(None, [grip, width]));
+                tries.push_back(Try::All(None, [grip, width, 0, 0]));
             }
         }
         for surface in [Surface::Dirt, Surface::Ice] {
             if course.parts.iter().any(|part| part.surface == surface) {
                 for grip in [8, 12, 16] {
-                    tries.push_back(Try::All(Some(surface), [grip, 2]));
+                    tries.push_back(Try::All(Some(surface), [grip, 2, 0, 0]));
                 }
             }
         }
@@ -183,10 +191,26 @@ impl Search {
             !idle.iter().any(|name| id.starts_with(name)) || here.surface != Surface::Tarmac
         };
         for step in [4, 2] {
-            tries.extend((0..course.pads().len()).map(Try::Flip));
+            for pad in 0..course.pads().len() {
+                tries.extend(AIMS.map(|aim| Try::Pad(pad, aim)));
+            }
             for part in (0..course.parts.len()).filter(|&part| busy(part)) {
-                for change in [[step, 0], [-step, 0], [0, 2], [0, -3]] {
+                for change in [
+                    [step, 0, 0, 0],
+                    [-step, 0, 0, 0],
+                    [0, 2, 0, 0],
+                    [0, -3, 0, 0],
+                    [0, 0, step / 2, 0],
+                    [0, 0, -step / 2, 0],
+                ] {
                     tries.push_back(Try::Part(part, change));
+                }
+                let id = course.parts[part].piece().id.as_str();
+                if ["jump", "drop", "hump"]
+                    .iter()
+                    .any(|name| id.starts_with(name))
+                {
+                    tries.push_back(Try::Part(part, [0, 0, 0, -step]));
                 }
             }
         }
@@ -266,11 +290,8 @@ impl Search {
                     }
                     usize::MAX
                 }
-                Try::Flip(pad) => {
-                    plan.aims[pad] = match plan.aims[pad] {
-                        Aim::Take => Aim::Pass,
-                        Aim::Pass => Aim::Take,
-                    };
+                Try::Pad(pad, aim) => {
+                    plan.aims[pad] = aim;
                     course.find(course.pads()[pad].0.to).0 + 4
                 }
                 Try::Part(part, by) => {

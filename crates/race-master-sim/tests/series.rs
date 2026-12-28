@@ -1,6 +1,7 @@
 //! The tracks that come with the game: all can be driven, and they grow.
 
 use race_master_sim::driver::SKILLS;
+use race_master_sim::pilot::Search;
 use race_master_sim::replay::Attempt;
 use race_master_sim::run::Run;
 use race_master_sim::series::{SERIES, TOURS};
@@ -18,7 +19,7 @@ fn every_driver_finishes_every_track_of_the_series() {
                     .check()
                     .unwrap_or_else(|f| panic!("{}: {f:?}", entry.name));
                 let fresh = Run::new(Arc::new(course));
-                let times: Vec<u32> = SKILLS
+                let mut times: Vec<u32> = SKILLS
                     .iter()
                     .map(|&skill| {
                         let attempt = Attempt::new(fresh.clone(), skill);
@@ -27,8 +28,12 @@ fn every_driver_finishes_every_track_of_the_series() {
                             .time
                     })
                     .collect();
+                let plan = entry.plan(&fresh.course);
+                let pilot = Search::known(track, fresh, plan).finish();
+                let (_, run) = pilot.pilot().expect("the pilot finishes");
+                times.push(run.time);
                 assert!(
-                    times[0] > times[1] && times[1] > times[2],
+                    times[0] > times[1] && times[1] > times[2] && times[2] > times[3],
                     "{}: {times:?}",
                     entry.name
                 );
@@ -51,8 +56,12 @@ fn every_track_is_in_one_tour() {
     let tracks: Vec<usize> = TOURS.iter().flat_map(|tour| tour.tracks.clone()).collect();
     assert_eq!(tracks, (0..SERIES.len()).collect::<Vec<_>>());
     for tour in &TOURS {
-        let [bronze, silver, gold] = tour.times();
-        assert!(bronze > silver && silver > gold, "{}", tour.name);
+        let times = tour.times();
+        assert!(
+            times.is_sorted_by(|slow, fast| slow > fast),
+            "{}",
+            tour.name
+        );
     }
 }
 

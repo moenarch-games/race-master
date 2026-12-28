@@ -1,5 +1,6 @@
 //! Prints state hashes for `scripts/cross-build-hashes.sh`, one a line:
 //! `run SEED LEVEL` has the gold driver drive a generated track, a hash every tick, and
+//! `pilot SEED LEVEL` looks for the pilot's way and prints its plan and its run's end, and
 //! `tracks COUNT` makes that many tracks and prints their texts and the drivers' times, and `built`
 //! builds one as somebody in the editor would, a stretch by the generator included, and has the
 //! drivers try it.
@@ -9,6 +10,7 @@ use race_master_sim::edit::{Draft, Edit, swapped};
 use race_master_sim::generate::{Generator, LEVELS, Stretch, TrackId};
 use race_master_sim::medals::{Medals, Trial};
 use race_master_sim::piece::Piece;
+use race_master_sim::pilot::Search;
 use race_master_sim::replay::Attempt;
 use race_master_sim::run::Run;
 use race_master_sim::surface::Surface;
@@ -35,6 +37,14 @@ fn main() {
         return built();
     }
     let made = make(number(1), number(2) as u8).expect("a seed that gives a track");
+    if args.first().is_some_and(|arg| arg == "pilot") {
+        let fresh = Run::new(made.course);
+        let search = Search::new(made.track, fresh.clone(), made.runs[2].time).finish();
+        let (plan, run) = search.pilot().expect("a pilot");
+        let end = run.replay(fresh).expect("the same run").state_hash();
+        println!("{} {} {} {end:016x}", search.work, plan.to_text(), run.time);
+        return;
+    }
     let mut attempt = Attempt::new(Run::new(made.course), SKILLS[2]);
     loop {
         let result = attempt.tick();

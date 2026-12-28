@@ -57,7 +57,7 @@ const SPLIT: f32 = 2.6;
 pub struct Options {
     /// Which track; the first of the series without a medal otherwise.
     pub wanted: Option<Wanted>,
-    /// The machine driver of this skill holds the wheel.
+    /// The machine driver of this skill holds the wheel; one more than there are is the pilot.
     pub driven_by: Option<usize>,
     pub mount: Option<Mount>,
     /// The longest a frame may last for the game (seconds): a check whose frames take a second
@@ -87,10 +87,8 @@ impl Options {
         let series = series.filter(|&track| track < SERIES.len());
         let skill = value("drive").and_then(|name| {
             let named = |skill: &&str| skill.eq_ignore_ascii_case(&name);
-            SKILLS
-                .iter()
-                .map(|skill| skill.name)
-                .position(|s| named(&s))
+            let names = SKILLS.iter().map(|skill| skill.name);
+            names.chain([MEDAL_NAMES[4]]).position(|s| named(&s))
         });
         Self {
             wanted: text.or(own).or(day).or(seed).or(series.map(Wanted::Series)),
@@ -525,8 +523,17 @@ impl Game {
         if !own && let Err(Refusal::OtherVersion) = self.records.run(fingerprint) {
             self.say("Your best here is from an older version of the game and does not count now");
         }
-        let skill = self.options.driven_by.map(|skill| SKILLS[skill]);
-        self.driver = skill.map(|skill| Driver::new(&ready.course, skill));
+        self.driver = self.options.driven_by.map(|skill| {
+            let known = match ready.wanted {
+                Wanted::Series(index) if skill == SKILLS.len() => Some(&SERIES[index]),
+                _ => None,
+            };
+            if let Some(entry) = known {
+                return entry.plan(&ready.course).driver(&ready.course);
+            }
+            // What the pilot knows of other tracks is only found while they are driven.
+            Driver::new(&ready.course, SKILLS[skill.min(SKILLS.len() - 1)])
+        });
         self.ready = Some(ready);
         self.preparing = None;
         self.start_over();
@@ -938,7 +945,10 @@ impl Game {
     /// The pilot learns the track beside the player.
     fn look(&mut self, time: Duration) {
         let until = Instant::now() + time;
-        if !self.ready.as_mut().is_some_and(|ready| ready.look(until)) {
+        // Several views on one computer have enough to do, and a seat keeps no medals.
+        let seated = self.hud.seated();
+        let ready = self.ready.as_mut().filter(|_| !seated);
+        if !ready.is_some_and(|ready| ready.look(until)) {
             return;
         }
         let Some((time, before)) = self.best else {
@@ -1115,7 +1125,8 @@ impl Game {
         let course = &self.ready.as_ref()?.course;
         let gate = |number: usize| course.gates.get(number).map(|gate| gate.along);
         let from = from.and_then(gate).unwrap_or(0.0);
-        let to = to.and_then(gate).unwrap_or(course.length);
+        let end = course.finish().map_or(course.length, |gate| gate.along);
+        let to = to.and_then(gate).unwrap_or(end);
         self.watch.as_ref()?.against(&self.trail, from, to)
     }
 
@@ -1174,7 +1185,10 @@ impl Game {
             against: self.against(usize::MAX, ticks),
             why: self.why(self.splits.len().checked_sub(1), None),
         };
-        let whom = self.ghosts.first().map(|ghost| ghost.name.clone());
+        let whom = self.ghosts.first().map(|ghost| {
+            let name = ghost.name.replace("Your", "your");
+            name.replace("The ", "the ")
+        });
         let most = whom.zip(self.why(None, None));
         let (Some(ready), Some(player)) = (&self.ready, &self.player) else {
             return;
@@ -1724,6 +1738,7 @@ mod tests {
         let id = TrackId { seed: 12, level: 4 };
         assert_eq!(options.wanted, Some(Wanted::Seed(id)));
         assert_eq!(options.driven_by, Some(2));
+        assert_eq!(read(&[("drive", "pilot")]).driven_by, Some(3));
         let series = read(&[("track", "1")]).wanted;
         assert_eq!(series, Some(Wanted::Series(0)));
         assert!(read(&[("track", "0")]).wanted.is_none());

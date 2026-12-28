@@ -11,6 +11,7 @@
 
 use race_master_sim::driver::{Driver, SKILLS, Skill};
 use race_master_sim::generate::{Cut, Generator, LEVELS, Made, TrackId};
+use race_master_sim::pilot::Search;
 use race_master_sim::replay::clock;
 use race_master_sim::run::{Event, Run};
 use race_master_sim::surface::Surface;
@@ -122,12 +123,17 @@ fn series() {
                 .finish()
                 .0
                 .expect("a track");
-            let times: Vec<u32> = made.runs.iter().map(|run| run.time).collect();
+            let mut times: Vec<u32> = made.runs.iter().map(|run| run.time).collect();
+            let fresh = Run::new(made.course);
+            let search = Search::new(made.track.clone(), fresh, times[2]).finish();
+            let (plan, run) = search.pilot().expect("a pilot");
+            times.push(run.time);
             serde_json::json!({
                 "name": name,
                 "note": note,
                 "text": made.track.to_text(),
                 "times": times,
+                "pilot": plan.to_text(),
             })
         })
         .collect();

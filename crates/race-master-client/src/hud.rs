@@ -259,6 +259,11 @@ impl Hud {
         }
     }
 
+    /// Whether it is one view of several.
+    pub fn seated(&self) -> bool {
+        self.split
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
     }

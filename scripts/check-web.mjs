@@ -141,6 +141,15 @@ try {
   if (done.finished !== done.medals[2]) throw new Error(`gold drives ${done.medals[2]}, here ${done.finished}`);
   if (done.medal !== 3) throw new Error(`medal ${done.medal}`);
 
+  // The pilot is faster still, and the game says where the time against the ghost was won.
+  await page.goto(`${base}&track=1&drive=pilot`);
+  const over = await until("the pilot's finish", (s) => s.finished && s.pilot);
+  console.log("the pilot:", told(over));
+  await picture("pilot");
+  if (over.finished !== over.pilot || over.medal !== 4) throw new Error(`the pilot drives ${over.pilot}, here ${over.finished}`);
+  if (!(over.pilot < done.finished)) throw new Error(`the pilot is no faster than gold: ${over.pilot}`);
+  if (!over.told?.[0]?.[1] || over.told[0][0] >= 0) throw new Error(`nothing is told of the time won: ${JSON.stringify(over.told)}`);
+
   // A track from a seed.
   await page.goto(`${base}&seed=4711&level=2`);
   const seed = await until("a track from a seed", (s) => s.track && s.preparing === null);

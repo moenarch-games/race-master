@@ -22,6 +22,11 @@ There are ten tracks that begin gently and end with everything at once, and any 
 seed becomes a track, and three machine drivers have to drive it to the finish in the real simulation
 before you see it. Their runs are the bronze, silver and gold times.
 
+**Gold is not the end.** Over it stands the pilot: a fourth driver, who does not drive at sight but knows
+the track, and leaves gold behind by a tenth here and half a second there. The game says where: at every
+checkpoint and at the finish it names the place that cost you the most against the ghost, and what was
+done there.
+
 **There is always a next one:** the ten tracks are three tours, and a medal on every track of one opens the
 next. There is a track of the day, the same for everybody. And any run of yours can be sent as a challenge:
 a link, and whoever opens it drives against you.
@@ -83,6 +88,22 @@ a checkpoint puts you there with the speed you had; the clock goes on.
 
 The page's address always leads to the track you drive (`?track=3`, `?seed=4711&level=4`,
 `?day=2026-12-27`), whether its tour is open or not.
+
+## Where the time went
+
+At a checkpoint you see how far ahead or behind the ghost you are, and under it the one place since the last
+checkpoint that did the most to it: "+0.31  Icy left bank: braked on the ice", "+0.42  Pad on the right:
+left aside". The finish shows it for every stretch and for the whole track. A pad that was left, or too
+little speed out of a bend, costs time all along the straight behind it; all of that is counted at the pad or
+the bend.
+
+Bronze is careful driving, silver clean driving, and gold takes the braver line. They drive at sight: every
+bend as well as any other. **The pilot** has tried every part of the track on its own and knows how much each
+one bears, which pad is worth a detour, and which is enough to be touched at its corner. Its time shows once
+you have gold, and its ghost is the next one then (G has it any time). On the ten tracks it is there from the
+start; on a track from a seed it learns while you drive, some seconds long, and it learns the same for
+everybody. Its run is driven like yours, and it has to come through with an unsteady hand too: a time that is
+only luck is not asked for.
 
 ## What to drive next
 

@@ -29,7 +29,7 @@ pub struct Args {
 
 const USAGE: &str = "usage: race-master-client [--track N | --seed N | --code LINK_OR_TEXT | --file FILE] \
     [--level 1-5] [--build new] \
-    [--drive bronze|silver|gold] [--view chase|bonnet|beside|over] \
+    [--drive bronze|silver|gold|pilot] [--view chase|bonnet|beside|over] \
     [--frames N [--do STEPS] [--press BUTTON] [--screenshot FILE [--every N]] [--size WxH]]";
 
 impl Args {
