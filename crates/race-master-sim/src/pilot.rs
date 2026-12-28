@@ -70,6 +70,25 @@ impl Plan {
         }
     }
 
+    /// The plan without one kind of what the pilot knows, to see what that is worth: 0 how much each
+    /// part bears, 1 the width and the side, 2 the leaps, 3 the pads.
+    #[must_use]
+    pub fn without(&self, what: usize, course: &Course) -> Self {
+        let mut plan = self.clone();
+        for hand in &mut plan.hands {
+            match what {
+                0 => hand[0] = AT_SIGHT[0],
+                1 => (hand[1], hand[2]) = (AT_SIGHT[1], AT_SIGHT[2]),
+                2 => hand[3] = AT_SIGHT[3],
+                _ => {}
+            }
+        }
+        if what == 3 {
+            plan.aims = Self::at_sight(course).aims;
+        }
+        plan
+    }
+
     /// Four digits for each part, a dot, and one for each pad.
     #[must_use]
     pub fn to_text(&self) -> String {
@@ -95,7 +114,7 @@ impl Plan {
         };
         let (hands, aims) = (digits(hands)?, digits(aims)?);
         let fits = hands.len() == 4 * course.parts.len() && aims.len() == course.pads().len();
-        let hands = hands.chunks_exact(4);
+        let hands = hands.as_chunks::<4>().0.iter();
         let hands = hands.map(|steps| [0, 1, 2, 3].map(|i| steps[i].min(MOST[i])));
         let aim = |&step: &i8| AIMS[step as usize % AIMS.len()];
         fits.then(|| Self {
@@ -121,8 +140,10 @@ enum Try {
 struct Found {
     plan: Plan,
     run: Recording,
-    /// Ticks when each part was come to.
+    /// Ticks when each part was come to, and the run there: what changes a part is tried from
+    /// shortly before it.
     at: Vec<u32>,
+    stops: Vec<Run>,
 }
 
 /// One drive that is under way.
@@ -131,8 +152,11 @@ struct Drive {
     plan: Plan,
     attempt: Attempt,
     at: Vec<u32>,
-    /// From this part on it has to be ahead of the best.
+    stops: Vec<Run>,
+    /// At this part it has to be ahead of the best.
     judged: usize,
+    /// It began at the start line. Any other only shows whether it is worth a whole drive.
+    whole: bool,
     /// Which trembling hand drives, if one does.
     hand: Option<u32>,
 }
@@ -147,6 +171,10 @@ pub struct Search {
     /// The best and those before it, the last the fastest.
     found: Vec<Found>,
     drive: Option<Box<Drive>>,
+    /// What looked good from halfway, to be driven from the start.
+    again: Option<Plan>,
+    /// The best time of somebody who is braver everywhere alike.
+    pub alike: Option<u32>,
     /// Trembling hands that came through with the last of `found`.
     proved: u32,
     /// Gold here, in ticks.
@@ -156,6 +184,9 @@ pub struct Search {
     pub work: usize,
 }
 
+/// So many parts before what it changes a try begins, and so many behind it it is judged.
+const BEFORE: usize = 4;
+const BEHIND: usize = 4;
 /// So many hands have to come through, and so much under gold each (ticks).
 const HANDS: u32 = 3;
 const UNDER: u32 = 20;
@@ -221,6 +252,8 @@ impl Search {
             tries,
             found: Vec::new(),
             drive: None,
+            again: None,
+            alike: None,
             proved: 0,
             gold,
             done: false,
@@ -236,8 +269,10 @@ impl Search {
             drive: Some(Box::new(Drive {
                 plan,
                 attempt,
-                at: vec![0],
+                at: Vec::new(),
+                stops: Vec::new(),
                 judged: usize::MAX,
+                whole: true,
                 hand: None,
             })),
             tries: VecDeque::new(),
@@ -267,51 +302,70 @@ impl Search {
     /// What to drive next.
     fn next(&mut self) -> Option<Drive> {
         let course = Arc::clone(&self.fresh.course);
-        let drive = |plan: Plan, judged, hand| Drive {
+        let drive = |plan: Plan, hand| Drive {
             attempt: Attempt::with(self.fresh.clone(), plan.driver(&course)),
             plan,
-            at: vec![0],
-            judged,
+            at: Vec::new(),
+            stops: Vec::new(),
+            judged: usize::MAX,
+            whole: true,
             hand,
         };
+        if let Some(plan) = self.again.take() {
+            return Some(drive(plan, None));
+        }
         let sight = || Plan::at_sight(&course);
         while let Some(next) = self.tries.pop_front() {
             let best = self.found.last().map(|found| &found.plan);
             let mut plan = best.cloned().unwrap_or_else(sight);
             let before = best.map(|_| plan.clone());
             let steps =
-                |from: [i8; 2], by: [i8; 2]| [0, 1].map(|i| (from[i] + by[i]).clamp(0, MOST[i]));
-            let judged = match next {
+                |from: Hand, by: Hand| [0, 1, 2, 3].map(|i| (from[i] + by[i]).clamp(0, MOST[i]));
+            let part = match next {
                 Try::All(surface, by) => {
                     for (hand, part) in plan.hands.iter_mut().zip(&course.parts) {
                         if surface.is_none_or(|surface| surface == part.surface) {
                             *hand = steps(AT_SIGHT, by);
                         }
                     }
-                    usize::MAX
+                    None
                 }
                 Try::Pad(pad, aim) => {
                     plan.aims[pad] = aim;
-                    course.find(course.pads()[pad].0.to).0 + 4
+                    Some(course.find(course.pads()[pad].0.to).0)
                 }
                 Try::Part(part, by) => {
                     // What leads to a part belongs to it.
                     for hand in &mut plan.hands[part.saturating_sub(1)..=part] {
                         *hand = steps(*hand, by);
                     }
-                    part + 4
+                    Some(part)
                 }
             };
-            if before.as_ref() != Some(&plan) {
-                return Some(drive(plan, judged, None));
+            if !matches!(next, Try::All(None, _)) && self.alike.is_none() {
+                self.alike = self.found.last().map(|found| found.run.time);
             }
+            if before.as_ref() == Some(&plan) {
+                continue;
+            }
+            let (Some(part), Some(best)) = (part, self.found.last()) else {
+                return Some(drive(plan, None));
+            };
+            // From where the car may have to brake otherwise than before.
+            let from = part.saturating_sub(BEFORE);
+            let mut half = drive(plan, None);
+            half.attempt.run = best.stops[from].clone();
+            half.attempt.controls = best.run.controls[..best.at[from] as usize].to_vec();
+            half.at = best.at[..from].to_vec();
+            (half.judged, half.whole) = (part + BEHIND, false);
+            return Some(half);
         }
         while let Some(found) = self.found.last() {
             if self.proved == HANDS {
                 break;
             }
             if found.run.time + UNDER <= self.gold {
-                return Some(drive(found.plan.clone(), usize::MAX, Some(self.proved)));
+                return Some(drive(found.plan.clone(), Some(self.proved)));
             }
             self.found.pop();
         }
@@ -348,13 +402,30 @@ impl Search {
             }
             return;
         }
+        if !drive.whole {
+            self.again = good.then_some(drive.plan);
+            return;
+        }
         let Drive {
-            plan, attempt, at, ..
+            plan,
+            attempt,
+            at,
+            stops,
+            ..
         } = drive;
         let run = Recording::of(&attempt.run, &self.track, attempt.controls);
         let best = self.found.last().map_or(u32::MAX, |found| found.run.time);
         if let Some(run) = run.filter(|run| good && run.time < best) {
-            self.found.push(Found { plan, run, at });
+            // Only the best is gone on from.
+            if let Some(before) = self.found.last_mut() {
+                before.stops = Vec::new();
+            }
+            self.found.push(Found {
+                plan,
+                run,
+                at,
+                stops,
+            });
         }
     }
 
@@ -372,20 +443,25 @@ impl Drive {
         if let Some(hand) = self.hand {
             return self.tremble(hand);
         }
-        if let Some(result) = self.attempt.tick() {
-            return Some(result.is_ok());
-        }
+        self.stop(best)
+            .or_else(|| Some(self.attempt.tick()?.is_ok()))
+    }
+
+    /// Takes down where a part begins; the verdict, if it falls there.
+    fn stop(&mut self, best: Option<&Found>) -> Option<bool> {
         let run = &self.attempt.run;
-        let next = run.course.begins.get(self.at.len());
-        if next.is_some_and(|&next| run.farthest() >= next) {
-            self.at.push(run.ticks());
-            let part = self.at.len() - 1;
-            let ahead = best.is_none_or(|best| self.at[part] <= best.at[part] + 1);
-            if part >= self.judged && !ahead {
-                return Some(false);
-            }
+        let part = self.at.len();
+        let begins = run.course.begins.get(part)?;
+        if run.farthest() < *begins {
+            return None;
         }
-        None
+        self.at.push(run.ticks());
+        if self.whole {
+            self.stops.push(run.clone());
+        }
+        // Even there it may still be ahead by its speed.
+        let ahead = best.is_none_or(|best| self.at[part] <= best.at[part] + 1);
+        (part == self.judged && !self.whole).then_some(ahead)
     }
 
     fn tremble(&mut self, hand: u32) -> Option<bool> {

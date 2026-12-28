@@ -394,6 +394,11 @@ struct Room {
     work: usize,
     took: f32,
     plan: String,
+    /// Seconds under gold of a gold driver who is only braver everywhere alike.
+    alike: f32,
+    /// What each kind of the pilot's knowledge is worth: the seconds it is slower without; more than
+    /// any if it does not even come through.
+    worth: [f32; 4],
 }
 
 fn room(name: String, level: Option<u8>, track: Track, course: Arc<Course>) -> Room {
@@ -413,11 +418,21 @@ fn room(name: String, level: Option<u8>, track: Track, course: Arc<Course>) -> R
         Some((plan, _)) => (plan.to_text(), drive(&plan.driver(&course))),
         None => (String::new(), Trace::default()),
     };
+    let worth = [0, 1, 2, 3].map(|what| {
+        let Some((plan, _)) = search.pilot() else {
+            return 0.0;
+        };
+        let less = drive(&plan.without(what, &course).driver(&course));
+        less.time.map_or(99.0, |_| seconds(&less) - seconds(&best))
+    });
+    let alike = search.alike.unwrap_or(0) as f32 / 100.0;
     let against = |mine: &Trace, theirs: &Trace| {
         compare(&course, &mine.trail, &theirs.trail, 0.0, course.length)
     };
     Room {
         losses: [against(&gold, &best), against(&silver, &gold)],
+        alike: seconds(&gold) - alike,
+        worth,
         times: [&silver, &clean, &gold, &best].map(seconds),
         work: search.work,
         name,
@@ -476,6 +491,11 @@ fn above(seeds: u32, first: u32, only: Option<u32>) {
             gold - pilot,
             100.0 * (1.0 - pilot / gold),
             by_what(room, 0)
+        );
+        let [grip, line, leaps, pads] = room.worth;
+        println!(
+            "{:<16} braver everywhere alike {:.2} s; slower without knowing: what each part bears {grip:.2}, the line {line:.2}, the leaps {leaps:.2}, the pads {pads:.2}",
+            "", room.alike
         );
         println!("{:<16} silver to gold: {}", "", by_what(room, 1));
         if seeds == 0 {
@@ -536,6 +556,16 @@ fn above(seeds: u32, first: u32, only: Option<u32>) {
             at(0.5),
             at(1.0),
             share(0)
+        );
+        let of = |f: &dyn Fn(&Room) -> f32| mean(here.iter().map(|room| f(room)));
+        let some = |what: usize| here.iter().filter(|room| room.worth[what] >= 0.1).count();
+        println!(
+            "  braver everywhere alike gets {:.0}% of the way; tracks that ask to know (0.1 s or more): what each part bears {}, the line {}, the leaps {}, the pads {}",
+            100.0 * of(&|room| room.alike) / of(&|room| room.times[2] - room.times[3]),
+            some(0),
+            some(1),
+            some(2),
+            some(3)
         );
         println!("  silver to gold: {}", share(1));
         println!(
