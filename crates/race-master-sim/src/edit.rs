@@ -7,6 +7,7 @@
 //! and read again, but it need not be one that can be driven: [`Track::check`] says that, and there
 //! is no other rule book.
 
+use crate::biome::Biome;
 use crate::piece::{PIECES, Piece};
 use crate::surface::Surface;
 use crate::track::{
@@ -21,6 +22,8 @@ pub enum Edit {
     Road { take: Vec<usize>, give: Vec<Placed> },
     /// The same for what stands around the track.
     Scenery { take: Vec<usize>, give: Vec<Prop> },
+    /// It lies in another land; without one, where its road belongs.
+    Land(Option<Biome>),
 }
 
 /// Why an edit is not done.
@@ -55,10 +58,6 @@ impl<T: Clone + PartialEq> Patch<T> {
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.out.is_empty() && self.new.is_empty()
-    }
-
     fn back(&self, list: &mut Vec<T>) {
         list.splice(self.at..self.at + self.new.len(), self.out.iter().cloned());
     }
@@ -72,6 +71,8 @@ impl<T: Clone + PartialEq> Patch<T> {
 struct Step {
     road: Patch<Placed>,
     scenery: Patch<Prop>,
+    /// The land before and after.
+    biome: [Option<Biome>; 2],
 }
 
 /// See the module.
@@ -121,8 +122,9 @@ impl Draft {
         let step = Step {
             road: Patch::between(&self.track.parts, &after.parts),
             scenery: Patch::between(&self.track.scenery, &after.scenery),
+            biome: [self.track.biome, after.biome],
         };
-        if step.road.is_empty() && step.scenery.is_empty() {
+        if self.track == after {
             return Ok(false);
         }
         self.track = after;
@@ -177,6 +179,7 @@ impl Draft {
                     return Err(No::Full);
                 }
             }
+            Edit::Land(biome) => after.biome = *biome,
         }
         Ok(after)
     }
@@ -188,6 +191,7 @@ impl Draft {
         };
         step.road.back(&mut self.track.parts);
         step.scenery.back(&mut self.track.scenery);
+        self.track.biome = step.biome[0];
         self.undone.push(step);
         true
     }
@@ -199,6 +203,7 @@ impl Draft {
         };
         step.road.again(&mut self.track.parts);
         step.scenery.again(&mut self.track.scenery);
+        self.track.biome = step.biome[1];
         self.done.push(step);
         true
     }
@@ -346,6 +351,7 @@ pub fn mirrored(piece: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::biome::BIOMES;
     use crate::hash::Chance;
     use crate::track::Builder;
 
@@ -387,7 +393,7 @@ mod tests {
                 rails: chance.happens(0.5),
                 pad: [Side::Middle, Side::Left, Side::Right][chance.below(3)],
             };
-            let edit = match chance.below(6) {
+            let edit = match chance.below(7) {
                 0 | 1 => {
                     let at = match draft.track().ends().first() {
                         Some(&end) if chance.happens(0.7) => draft.track().parts[end].exit(),
@@ -413,6 +419,7 @@ mod tests {
                     let other = chance.below(PIECES.len()) as u8;
                     swapped(draft.track(), chance.below(count), other)
                 }
+                5 => Edit::Land(BIOMES.get(chance.below(BIOMES.len() + 1)).copied()),
                 _ => {
                     let take = some(&mut chance, draft.track().scenery.len());
                     let give = Prop {

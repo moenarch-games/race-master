@@ -171,6 +171,10 @@ impl Game {
     /// Puts the track as it is now on the stage.
     pub(super) fn restage(&mut self, gpu: &mut Gpu) {
         let Some(builder) = &self.builder else { return };
+        let to = builder.track().lies();
+        // Until another land is there, the track stands where it is.
+        self.travel(gpu, to);
+        let Some(builder) = &self.builder else { return };
         let now = Some((builder.id, u64::from(builder.revision)));
         if self.built == now {
             return;
@@ -264,11 +268,12 @@ impl Game {
                 Button::Tile(piece) => builder.take_piece(piece),
                 Button::Thing(kind) => builder.take_thing(kind),
                 Button::Harder => builder.harder(),
+                Button::Land(biome) => builder.lie(biome),
                 _ => {}
             }
         }
         match button {
-            Button::Tile(_) => self.changed(gpu, before, from),
+            Button::Tile(_) | Button::Land(_) => self.changed(gpu, before, from),
             Button::Around(around) => {
                 self.around = around;
                 if let Some(builder) = &mut self.builder {

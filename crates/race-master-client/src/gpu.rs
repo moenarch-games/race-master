@@ -341,11 +341,7 @@ impl Gpu {
         match &mut self.output {
             Output::Device(gpu) => gpu.viewport.set_color_grading(grading),
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl(_) => webgl::grade(
-                grading.global.temperature,
-                grading.midtones.saturation,
-                grading.midtones.contrast,
-            ),
+            Output::WebGl(hud) => hud.1 = grading,
         }
     }
 

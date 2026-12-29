@@ -16,6 +16,7 @@ use crate::hud::{
     self, Building, Button, Goal, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab, Today, TourRow,
 };
 use crate::kit::SKINS;
+use crate::land::{Light, Way};
 use crate::models::{self, vec3};
 use crate::prepare::{Nothing, Preparing, Ready, Wanted};
 use crate::records::Records;
@@ -26,6 +27,7 @@ use crate::store::{self, Kept};
 use crate::telling::{Watch, Why};
 use crate::tours::{self, Log, Standing};
 use race_master_sim::account::Trail;
+use race_master_sim::biome::Biome;
 use race_master_sim::car::{Controls as Pedals, Landing, Pad};
 use race_master_sim::driver::{Driver, SKILLS};
 use race_master_sim::generate::{LEVELS, TrackId};
@@ -51,6 +53,9 @@ const WORK: Duration = Duration::from_millis(14);
 /// Seconds a notice and a split stay.
 const NOTICE: f32 = 4.0;
 const SPLIT: f32 = 2.6;
+
+/// The exposure value (ISO 100) of the camera.
+pub const EV100: f32 = 12.6;
 
 /// How the program was asked to start.
 #[derive(Clone, Debug, Default)]
@@ -189,6 +194,12 @@ pub struct Game {
     camera: Camera,
     preparing: Option<Preparing>,
     ready: Option<Ready>,
+    /// Where the stage lies, the way to another land, and those that cannot be reached.
+    lies: Biome,
+    way: Option<Way>,
+    missing: Vec<Biome>,
+    /// A track that is ready, but its land is not.
+    waiting: Option<Ready>,
     /// The track that stands on the stage: its fingerprint, or which of the player's and in which
     /// state.
     built: Option<(u64, u64)>,
@@ -292,6 +303,10 @@ impl Game {
             camera,
             preparing: None,
             ready: None,
+            lies: Biome::Sea,
+            way: None,
+            missing: Vec::new(),
+            waiting: None,
             built: None,
             bounds: (Vec3::new(0.0, 20.0, 0.0), 200.0),
             player: None,
@@ -417,6 +432,7 @@ impl Game {
 
     /// Goes to another track.
     fn want(&mut self, wanted: Wanted) {
+        self.waiting = None;
         self.menu = None;
         self.typing = None;
         if let Wanted::Own(id) = wanted
@@ -546,6 +562,52 @@ impl Game {
             return self.own_run();
         }
         self.records.run(ready.track.fingerprint()).ok().flatten()
+    }
+
+    /// Goes on toward a land for a step; whether the stage lies there. What cannot be reached is the
+    /// sea instead.
+    fn travel(&mut self, gpu: &mut Gpu, to: Biome) -> bool {
+        let to = if self.missing.contains(&to) {
+            Biome::Sea
+        } else {
+            to
+        };
+        if self.lies == to {
+            if let Some(way) = self.way.take() {
+                way.leave(&mut gpu.world);
+            }
+            return true;
+        }
+        let mut land = None;
+        if to != Biome::Sea {
+            if self.way.as_ref().is_none_or(|way| way.to != to)
+                && let Some(other) = self.way.replace(Way::new(to))
+            {
+                other.leave(&mut gpu.world);
+            }
+            let Some(way) = &mut self.way else {
+                return false;
+            };
+            land = match way.step(&mut gpu.world, self.stage.shape()) {
+                Ok(None) => return false,
+                Ok(land) => land,
+                Err(why) => {
+                    crate::log(&format!("{}: {why}", to.name()));
+                    self.say(format!(
+                        "{} did not arrive: the track lies at sea",
+                        to.name()
+                    ));
+                    self.missing.push(to);
+                    return self.travel(gpu, Biome::Sea);
+                }
+            };
+        }
+        self.way = None;
+        self.stage.lie(&mut gpu.world, land);
+        self.lies = to;
+        self.built = None;
+        gpu.warm_up();
+        true
     }
 
     /// Sees to it that the track stands on the stage.
@@ -884,9 +946,12 @@ impl Game {
         self.split.take_if(|(_, left)| *left <= 0.0);
         if self.building {
             self.play_building(gpu, seconds);
-        } else if self.preparing.is_some() {
+        } else if self.preparing.is_some() || self.waiting.is_some() {
             self.prepare(gpu, WORK);
         } else {
+            if self.on_own() {
+                self.restage(gpu);
+            }
             self.try_track(build::beside(seconds));
             if let Some(watch) = self.watch.as_mut().filter(|watch| !watch.done()) {
                 let until = Instant::now() + build::beside(seconds);
@@ -1057,21 +1122,28 @@ impl Game {
 
     /// Works on the track for `time`.
     pub fn prepare(&mut self, gpu: &mut Gpu, time: Duration) {
-        let Some(preparing) = &mut self.preparing else {
-            return;
-        };
-        if let Some(track) = preparing.course()
-            && self.built != Some((track.fingerprint(), u64::MAX))
-        {
-            let (wanted, track) = (preparing.wanted.clone(), track.clone());
-            self.set_up(gpu, &wanted, &track);
+        let waiting = self.waiting.as_ref().map(|ready| &ready.track);
+        let known = waiting.or_else(|| self.preparing.as_ref()?.course());
+        if let Some(track) = known.cloned() {
+            let there = self.travel(gpu, track.lies());
+            if there && let Some(ready) = self.waiting.take() {
+                return self.arrive(gpu, ready);
+            }
+            if there && self.built != Some((track.fingerprint(), u64::MAX)) {
+                let Some(wanted) = self.preparing.as_ref().map(|p| p.wanted.clone()) else {
+                    return;
+                };
+                return self.set_up(gpu, &wanted, &track);
+            }
+        }
+        if self.waiting.is_some() {
             return;
         }
         let Some(preparing) = &mut self.preparing else {
             return;
         };
         match preparing.work(time) {
-            Ok(Some(ready)) => self.arrive(gpu, ready),
+            Ok(Some(ready)) => self.waiting = Some(ready),
             Ok(None) => {}
             Err(why) => {
                 self.preparing = None;
@@ -1338,7 +1410,6 @@ impl Game {
         self.size = size;
         let share = (self.owed / TICK).clamp(0.0, 1.0);
         let view = self.view(share);
-        let (tilt, ahead) = view.tilt();
         let paint = usize::try_from(self.settings.percent(Setting::Paint)).unwrap_or(0);
         let paint = paint.min(SKINS.len() - 1);
         let mut cars = Vec::new();
@@ -1371,13 +1442,13 @@ impl Game {
         }
         self.stage.passed(&passed);
         self.stage
-            .show(&mut gpu.world, &cars, (view.eye, view.fov), tilt, self.time);
+            .show(&mut gpu.world, &cars, (view.eye, view.fov), self.time);
         let moving = self.menu.is_none() && self.preparing.is_none() && !self.building;
         let seconds = if moving { self.frame } else { 0.0 };
-        self.effects.show(&mut gpu.world, seconds, tilt);
+        self.effects.show(&mut gpu.world, seconds);
         self.lay_out(size, SKINS[paint], &view);
         self.sound(&view, moving);
-        let mut scene = scene(&view, ahead, tilt);
+        let mut scene = scene(&view, self.stage.light());
         scene.time = self.time;
         gpu.render(&mut scene, self.hud.items())
     }
@@ -1642,6 +1713,7 @@ impl Game {
             "notice": self.notice.as_ref().map(|(text, _)| text),
             "menu": self.menu.map(|tab| format!("{tab:?}")),
             "camera": self.camera.mount.name(),
+            "land": self.lies.id(),
             "frame_ms": self.frame * 1000.0,
             "buttons": buttons,
         })
@@ -1681,23 +1753,32 @@ fn grading() -> ColorGrading {
     ColorGrading::with_identical_sections(ColorGradingGlobal::default(), section)
 }
 
-/// The light of the coast: a clear morning, the sun over the sea.
-fn scene(view: &View, ahead: Vec3, tilt: Mat4) -> Scene {
+/// The light of a baked land, or without one that of the coast: a clear morning, the sun over the
+/// sea.
+fn scene(view: &View, light: Option<&Light>) -> Scene {
+    let (way, color, illuminance) = match light {
+        Some(light) => {
+            let lux = light.sunlight.max_element();
+            (light.sun, light.sunlight / lux, lux)
+        }
+        None => (SUN.normalize(), Vec3::new(1.0, 0.92, 0.80), 44_000.0),
+    };
     Scene {
         camera: Lens {
             eye: view.eye,
-            target: view.eye + ahead,
+            target: view.eye + view.ahead,
+            up: view.over(),
             fov_y: view.fov,
             near: 0.25,
-            ev100: 12.6,
+            ev100: EV100,
             shadow_filter: ShadowFilter::Gaussian,
             tonemapping: Tonemapping::AcesFitted,
         },
         clear_color: models::HAZE,
         sun: Some(Sun {
-            direction: tilt.transform_vector3(SUN).normalize(),
-            color: Vec3::new(1.0, 0.92, 0.80),
-            illuminance: 44_000.0,
+            direction: way,
+            color,
+            illuminance,
             shadows: Some(SunShadows {
                 first_cascade_far_bound: 26.0,
                 max_distance: 320.0,
@@ -1712,10 +1793,11 @@ fn scene(view: &View, ahead: Vec3, tilt: Mat4) -> Scene {
         shadow_maps: ShadowMapSizes::default(),
         ambient: Ambient {
             color: Vec3::new(0.74, 0.88, 1.0),
-            brightness: 10_000.0,
+            brightness: if light.is_some() { 0.0 } else { 10_000.0 },
         },
-        environment: None,
-        fog: Some(Fog {
+        environment: light.map(|light| light.around.clone()),
+        // The pictures of a baked land hold its air already.
+        fog: light.is_none().then(|| Fog {
             color: models::HAZE.extend(1.0),
             falloff: FogFalloff::Linear {
                 start: models::CLEAR,

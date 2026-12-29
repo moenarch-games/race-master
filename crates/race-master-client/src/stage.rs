@@ -2,6 +2,7 @@
 //! cars. It only reads the simulation.
 
 use crate::kit::{self, BANKS, HEADS, Kit, Model, Part, ROCKS};
+use crate::land::{Land, Light, Stone};
 use crate::models::{self, ICE, ORANGE, SKY, TEAL, vec3};
 use crate::pictures::Sheet;
 use crate::shape::Dice;
@@ -17,6 +18,7 @@ use render_engine::mesh::MeshData;
 use render_engine::world::{
     Appearance, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World,
 };
+use render_engine_kits::lod::LodChain;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -204,11 +206,14 @@ pub struct Stage {
     track: Layer,
     overlay: Layer,
     rotors: Vec<Rotor>,
+    /// The biome the track lies in, if it is another than the sea.
+    land: Option<Land>,
     sky: (InstanceId, Instance),
     sea: (InstanceId, Instance),
+    /// What is not the sea's hides it.
+    hidden: bool,
     /// The parts of each car.
     cars: Vec<Vec<InstanceId>>,
-    tilt: Mat4,
 }
 
 fn instance(mesh: MeshId, material: MaterialId, place: Mat4) -> Instance {
@@ -290,12 +295,11 @@ impl Standing {
     }
 
     /// Its instance as the eye sees it.
-    fn seen(&mut self, eye: Vec3, fov: f32, tilt: Mat4) -> Instance {
+    fn seen(&mut self, eye: Vec3, fov: f32) -> Instance {
         let distance = self.middle.distance(eye);
         self.level = self.model.level(distance, self.scale, fov);
         Instance {
             mesh: self.model.parts[self.part].meshes[self.level],
-            world_from_local: tilt * self.base.world_from_local,
             ..self.base
         }
     }
@@ -407,13 +411,45 @@ impl Stage {
         Ok(Self {
             sky: (world.add_instance(dome), dome),
             sea: (world.add_instance(sheet), sheet),
+            hidden: false,
+            land: None,
             kit,
             track: Layer::default(),
             overlay: Layer::default(),
             rotors: Vec::new(),
             cars: Vec::new(),
-            tilt: Mat4::IDENTITY,
         })
+    }
+
+    /// The chain of levels that stones take after.
+    pub fn shape(&self) -> &LodChain {
+        &self.kit.shape
+    }
+
+    /// The light of the biome the track lies in; nothing at sea.
+    pub fn light(&self) -> Option<&Light> {
+        self.land.as_ref().map(|land| &land.light)
+    }
+
+    /// Goes to another biome, or back to the sea. The track has to be built anew.
+    pub fn lie(&mut self, world: &mut World, land: Option<Land>) {
+        self.track.settle(world, Vec::new());
+        for rotor in self.rotors.drain(..) {
+            world.remove_instance(rotor.standing.id);
+        }
+        if let Some(land) = std::mem::replace(&mut self.land, land) {
+            land.leave(world);
+        }
+        if self.hidden != self.land.is_some() {
+            self.hidden = !self.hidden;
+            for (id, base) in [&mut self.sea, &mut self.sky] {
+                if self.hidden {
+                    world.remove_instance(*id);
+                } else {
+                    *id = world.add_instance(*base);
+                }
+            }
+        }
     }
 
     /// The palette's pictures.
@@ -472,6 +508,17 @@ impl Stage {
             room.take(Vec2::new(at.x, at.z), prop.kind().radius);
         }
         self.seats(&mut things, &track.parts, &mut room);
+        if let Some(land) = &mut self.land {
+            let (seed, middle) = match coast {
+                Coast::About(seed) => (seed, room.middle),
+                Coast::Open => (7, Vec2::ZERO),
+            };
+            let farthest = (room.middle - middle).length() + room.reach;
+            land.settle(world, middle, farthest);
+            Self::stones(land, &mut things, &mut room, seed);
+            self.track.settle(world, things);
+            return;
+        }
         match coast {
             Coast::About(seed) => {
                 for (more, ..) in self.coast(world, &mut room, seed) {
@@ -636,6 +683,59 @@ impl Stage {
         }
     }
 
+    /// The rocks of a biome: large ones with their rubble about them, and single ones.
+    fn stones(land: &Land, things: &mut Vec<Thing>, room: &mut Room, seed: u32) {
+        let mut dice = Dice::new(seed ^ 0x57a);
+        let reach = room.reach;
+        let mut order: Vec<&Stone> = land.stones.iter().collect();
+        order.sort_by(|a, b| b.radius.total_cmp(&a.radius));
+        let (large, small) = order.split_at(order.len().div_ceil(2));
+        let mut put = |room: &mut Room, dice: &mut Dice, of: &[&Stone], at: Vec2, grown: f32| {
+            if of.is_empty() {
+                return None;
+            }
+            let pick = (dice.between(0.0, of.len() as f32) as usize).min(of.len() - 1);
+            let scale = dice.between(0.65, 1.25) * grown;
+            let radius = of[pick].radius * scale;
+            if !room.free(at, radius) {
+                return None;
+            }
+            // The light is in its picture: it is never turned.
+            things.push(Thing {
+                model: Rc::clone(&of[pick].model),
+                part: 0,
+                base: instance(
+                    of[pick].model.parts[0].meshes[0],
+                    land.stone,
+                    afloat(at, 0.0, scale),
+                ),
+                of: Of::Nobody,
+            });
+            Some(radius)
+        };
+        for i in 0..60 {
+            let near = i % 3 != 0;
+            let at = if near {
+                room.somewhere(&mut dice, 0.0, reach + 60.0)
+            } else {
+                room.somewhere(&mut dice, reach, reach + 420.0)
+            };
+            let Some(radius) = put(room, &mut dice, large, at, if near { 0.9 } else { 1.3 }) else {
+                continue;
+            };
+            for _ in 0..4 {
+                let turn = dice.between(0.0, std::f32::consts::TAU);
+                let beside = at + Vec2::from_angle(turn) * radius * dice.between(0.85, 1.5);
+                put(room, &mut dice, small, beside, 0.8);
+            }
+            room.take(at, radius * 0.8);
+        }
+        for _ in 0..140 {
+            let at = room.somewhere(&mut dice, 0.0, reach + 200.0);
+            put(room, &mut dice, small, at, 0.9);
+        }
+    }
+
     /// Everything else, group by group, each with its place and radius.
     fn coast(
         &mut self,
@@ -791,30 +891,30 @@ impl Stage {
         }
     }
 
-    /// Everything that moves, seen from `eye` in a world turned by `tilt`. The first car is the
+    /// Everything that moves, seen from `eye`. The first car is the
     /// player's.
     pub fn show(
         &mut self,
         world: &mut World,
         cars: &[(Shown, Coat)],
         (eye, fov): (Vec3, f32),
-        tilt: Mat4,
         time: f32,
     ) {
-        let turned = tilt != self.tilt;
-        self.tilt = tilt;
         for standing in self.track.0.iter_mut().chain(&mut self.overlay.0) {
             let before = standing.level;
-            let seen = standing.seen(eye, fov, tilt);
-            if turned || standing.level != before {
+            let seen = standing.seen(eye, fov);
+            if standing.level != before {
                 world.set_instance(standing.id, seen);
             }
         }
         for rotor in &mut self.rotors {
             let turn = Mat4::from_rotation_z(-0.9 * time - rotor.phase);
             rotor.standing.base.world_from_local = rotor.hub * turn;
-            let seen = rotor.standing.seen(eye, fov, tilt);
+            let seen = rotor.standing.seen(eye, fov);
             world.set_instance(rotor.standing.id, seen);
+        }
+        if let Some(land) = &mut self.land {
+            land.follow(world, eye);
         }
         let under = Vec3::new(
             (eye.x / 64.0).round() * 64.0,
@@ -825,8 +925,11 @@ impl Stage {
             (&mut self.sea, under),
             (&mut self.sky, eye.with_y(eye.y * 0.2)),
         ] {
+            if self.hidden {
+                break;
+            }
             let mut moved = *base;
-            moved.world_from_local = tilt * Mat4::from_translation(at) * base.world_from_local;
+            moved.world_from_local = Mat4::from_translation(at) * base.world_from_local;
             world.set_instance(*id, moved);
         }
         while self.cars.len() > cars.len() {
@@ -840,7 +943,7 @@ impl Stage {
             // the view.
             let near = shown.at.distance(cars[0].0.at) / 5.0;
             let near = near.min((distance - 3.0) / 6.0).clamp(0.0, 1.0);
-            let parts = self.car_parts(shown, *coat, near, (distance, fov), tilt);
+            let parts = self.car_parts(shown, *coat, near, (distance, fov));
             if let Some(car) = self.cars.get(i) {
                 for (id, part) in car.iter().zip(parts) {
                     world.set_instance(*id, part);
@@ -858,10 +961,9 @@ impl Stage {
         coat: Coat,
         near: f32,
         (distance, fov): (f32, f32),
-        tilt: Mat4,
     ) -> Vec<Instance> {
         let mesh = |model: &Model| model.parts[0].meshes[model.level(distance, 1.0, fov)];
-        let body = tilt * Mat4::from_rotation_translation(shown.turn, shown.at);
+        let body = Mat4::from_rotation_translation(shown.turn, shown.at);
         let (skin, tint) = match coat {
             Coat::Skin(skin) => (skin, Vec3::ONE),
             Coat::Ghost(tint) => (kit::PALE, tint),

@@ -892,6 +892,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1886,6 +1888,7 @@ dependencies = [
  "console_error_panic_hook",
  "fontdue",
  "game-audio",
+ "image",
  "input-bindings-core",
  "js-sys",
  "noise-kernels",
@@ -1990,7 +1993,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?rev=5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21#5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21"
+source = "git+https://github.com/moritzbrantner/render-engine?rev=58c245f#58c245f5dc2d7eac15ca570c5054e41307ab2be3"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -2007,14 +2010,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-engine-animation"
+version = "0.1.0"
+source = "git+https://github.com/moritzbrantner/render-engine?rev=58c245f#58c245f5dc2d7eac15ca570c5054e41307ab2be3"
+dependencies = [
+ "glam",
+]
+
+[[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?rev=5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21#5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21"
+source = "git+https://github.com/moritzbrantner/render-engine?rev=58c245f#58c245f5dc2d7eac15ca570c5054e41307ab2be3"
 dependencies = [
  "basisu",
  "gltf",
  "image",
  "render-engine",
+ "render-engine-animation",
  "serde_json",
 ]
 
@@ -3316,3 +3328,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
+]

@@ -80,9 +80,17 @@ fn the_series_is_ten_different_tracks_that_can_be_sent_as_text() {
     }
 }
 
+#[test]
+fn the_series_goes_through_every_land() {
+    let lands: Vec<&str> = SERIES.iter().map(|e| e.track().lies().id()).collect();
+    let [sea, canyon, snow] = ["sea", "canyon", "snow"];
+    let wanted = [sea, sea, sea, canyon, canyon, snow, sea, snow, snow, sea];
+    assert_eq!(lands, wanted);
+}
+
 /// Texts of tracks as the versions before wrote them. They must open for ever: add one with every
 /// change of the text, and never change one.
-const OLD: [(&str, usize, usize, u64); 3] = [
+const OLD: [(&str, usize, usize, u64); 4] = [
     // Milestone 1: the road alone.
     (
         "t1g02000040000010d0cjg60g41r1g6a8408fj0883hc9070g80c2h00wa182051g00g0mj",
@@ -103,6 +111,13 @@ const OLD: [(&str, usize, usize, u64); 3] = [
         9,
         0,
         1_698_331_168_458_173_321,
+    ),
+    // Biomes: the land that was chosen, which is not part of the road.
+    (
+        "t1g0200006000004gnkw7jj00903szy8aj.s1181yszr900200880z808m.b104wg",
+        5,
+        2,
+        17_991_827_194_981_982_285,
     ),
 ];
 

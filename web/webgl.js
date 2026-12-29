@@ -24,16 +24,9 @@ export async function start(canvas) {
     three, engine, world, renderer, mirror, scene,
     luts: await engine.loadToneMappingLuts(),
     hud: hud.getContext("2d"),
-    // The engine's `sceneCamera` sets no far plane, and Three's 2000 m would cut the sky off
-    // (render-engine#690).
-    camera: new three.PerspectiveCamera(60, 1, 0.25, 12_000),
+    camera: new three.PerspectiveCamera(),
   };
   canvas.after(hud);
-}
-
-export function grade(temperature, saturation, contrast) {
-  const section = { saturation, contrast };
-  lane.grade = { global: { temperature }, shadows: section, midtones: section, highlights: section };
 }
 
 /** The palette's pictures: sRGB rows, `width` across, each picture `wide` by `high`. */
@@ -55,9 +48,7 @@ export function draw(commands, data, sceneJson, items, width, height) {
   lane.lighting ??= new engine.Lighting(lane.luts, world.sceneLightingOptions(frame));
   const { lighting } = lane;
   world.sceneCamera(camera, frame, width / height);
-  world.applyScene(lighting, frame);
-  if (lane.grade) lighting.colorGrading = lane.grade;
-  lighting.debandDither = true;
+  mirror.prepare(lighting, camera, height);
   lighting.render(renderer, scene, camera, null, width, height);
   paint(lane.hud, items, width, height);
 }

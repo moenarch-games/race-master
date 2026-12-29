@@ -1,12 +1,10 @@
 //! The views on the car. The chase camera hangs behind it, sees more to the sides the faster it goes
 //! and turns over with it in a loop; the other sits on the bonnet.
 //!
-//! render-engine's camera always holds its up near the world's (render-engine#691).
-//! Where the view has to roll, [`View::tilt`] turns the world about the eye instead: the same
-//! picture. On level road, banks and walls the horizon stays level and nothing is turned.
+//! On level road, banks and walls the horizon stays level.
 
 use race_master_sim::TICKS;
-use render_engine::glam::{Mat3, Mat4, Vec2, Vec3};
+use render_engine::glam::{Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mount {
@@ -75,25 +73,16 @@ impl View {
         }
     }
 
-    /// How the world has to be turned so that a level camera sees this view, and that camera's
-    /// direction.
-    pub fn tilt(&self) -> (Mat4, Vec3) {
+    /// The way that is up in the picture.
+    pub fn over(&self) -> Vec3 {
         if self.roll <= 0.0 {
-            return (Mat4::IDENTITY, self.ahead);
+            return Vec3::Y;
         }
         let right = self.ahead.cross(Vec3::Y).normalize_or(self.right());
         let level = right.cross(self.ahead);
         let up = level.lerp(self.up, self.roll);
         let right = self.ahead.cross(up).normalize_or(self.right());
-        let up = right.cross(self.ahead);
-        if up.dot(level) > 0.999 && self.ahead.y.abs() < 0.9 {
-            return (Mat4::IDENTITY, self.ahead);
-        }
-        let turn = Mat3::from_cols(right, up, -self.ahead).transpose();
-        let about = Mat4::from_translation(self.eye)
-            * Mat4::from_mat3(turn)
-            * Mat4::from_translation(-self.eye);
-        (about, Vec3::NEG_Z)
+        right.cross(self.ahead)
     }
 
     /// Where a point of the world is in a picture of `size`, if it is before the eye. For a level
@@ -338,7 +327,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tilted_world_shows_the_rolled_view() {
+    fn the_view_turns_over_with_the_car() {
         for (ahead, up) in [
             (Vec3::Y, Vec3::Z),
             (Vec3::Z, Vec3::NEG_Y),
@@ -351,11 +340,7 @@ mod tests {
                 fov: 1.0,
                 roll: 1.0,
             };
-            let (tilt, level) = view.tilt();
-            assert!((tilt.transform_point3(view.eye) - view.eye).length() < 1e-4);
-            assert!((tilt.transform_vector3(ahead) - level).length() < 1e-5);
-            // What was up for the view is up on the picture.
-            assert!((tilt.transform_vector3(up) - Vec3::Y).length() < 1e-5);
+            assert!((view.over() - up).length() < 1e-5);
         }
     }
 
@@ -389,6 +374,6 @@ mod tests {
         };
         camera.snap(&car);
         let view = camera.follow(&car, 0.01);
-        assert_eq!(view.tilt().0, Mat4::IDENTITY);
+        assert_eq!(view.over(), Vec3::Y);
     }
 }

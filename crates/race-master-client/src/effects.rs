@@ -1,5 +1,4 @@
-//! Dust, smoke and spray: puffs that drift and fade, as instances that turn with the tilted world
-//! (particles of the engine live in an upright one).
+//! Dust, smoke and spray: puffs that drift and fade.
 
 use crate::shape::{Dice, Shaper};
 use render_engine::glam::{Mat4, Vec3};
@@ -80,7 +79,7 @@ impl Effects {
         });
     }
 
-    pub fn show(&mut self, world: &mut World, seconds: f32, tilt: Mat4) {
+    pub fn show(&mut self, world: &mut World, seconds: f32) {
         for puff in &mut self.puffs {
             puff.age += seconds / puff.lasts;
             puff.at += puff.way * seconds;
@@ -92,8 +91,7 @@ impl Effects {
         }
         for (i, puff) in self.puffs.iter().enumerate() {
             let size = puff.size * (0.5 + 1.6 * puff.age);
-            let place =
-                tilt * Mat4::from_translation(puff.at) * Mat4::from_scale(Vec3::splat(size));
+            let place = Mat4::from_translation(puff.at) * Mat4::from_scale(Vec3::splat(size));
             let instance = Instance {
                 mesh: self.mesh,
                 material: self.material,

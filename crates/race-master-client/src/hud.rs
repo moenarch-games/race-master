@@ -11,6 +11,7 @@ use crate::prepare::LEVEL_NAMES;
 use crate::settings::{Setting, Settings};
 use crate::telling::Why;
 use crate::ui::{self, CAP_HEIGHT, Item, advance};
+use race_master_sim::biome::Biome;
 use race_master_sim::replay::clock;
 use render_engine::glam::{Vec2, Vec3, Vec4};
 
@@ -51,6 +52,8 @@ pub enum Button {
     Around(bool),
     /// How hard the generator's stretches are.
     Harder,
+    /// Lays the track in another land.
+    Land(Biome),
     New,
     /// Build on the track that is driven.
     Change,

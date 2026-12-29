@@ -1,6 +1,7 @@
 //! The simulation. It draws nothing, reads no input and knows no clock.
 
 pub mod account;
+pub mod biome;
 pub mod car;
 pub mod driver;
 pub mod edit;
