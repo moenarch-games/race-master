@@ -35,15 +35,15 @@ cp web/index.html web/exchange.js web/dist/
 scripts/fetch-webgl.sh
 
 # The game owns split.ts. The pinned browser client owns pairing, controllers and the split views.
-revision=1c8ebf7249fc12dd1b66e4bd6e64a924f46de63a
-digest=ab801f4568884b8181ad8f64505622814413f299c7a500a4fd07656a535106e0
-archive=target/multiplayer-setup-service.tar.gz
+revision=81abe4770c2917001258283803d91ebbdc63fb17
+digest=cdc8460a15879b67e17d9f68df0a5876b29f24c73f05b1c807d0c46f5be880b2
+archive=target/phone-controller.tar.gz
 if ! echo "$digest  $archive" | sha256sum --check --status 2>/dev/null; then
-  curl -fsSL --retry 3 --max-time 120 "https://codeload.github.com/moritzbrantner/multiplayer-setup-service/tar.gz/$revision" -o "$archive"
+  curl -fsSL --retry 3 --max-time 120 "https://codeload.github.com/moritzbrantner/phone-controller/tar.gz/$revision" -o "$archive"
   echo "$digest  $archive" | sha256sum --check
 fi
-tar -xzf "$archive" -C target "multiplayer-setup-service-$revision/web" "multiplayer-setup-service-$revision/scripts/stage-split.mts"
-node "target/multiplayer-setup-service-$revision/scripts/stage-split.mts" web web/dist
+tar -xzf "$archive" -C target "phone-controller-$revision/web" "phone-controller-$revision/scripts/stage-split.mts"
+node "target/phone-controller-$revision/scripts/stage-split.mts" web web/dist
 
 mkdir -p web/dist/fonts
 cp crates/race-master-client/assets/fonts/* web/dist/fonts/
