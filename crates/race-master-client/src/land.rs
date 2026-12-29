@@ -9,6 +9,7 @@
 use crate::kit::{Model, Part};
 use race_master_sim::biome::Biome;
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
+use render_engine::impostor::{ImpostorLayout, OctahedralImpostor};
 use render_engine::material::{
     AlphaMode, DepthBias, HexTiling, Sampler, Sampling, StandardMaterial, Stochastic, TextureData,
 };
@@ -48,14 +49,16 @@ pub fn exposure(ev100: f32) -> f32 {
 pub struct Stone {
     pub model: Rc<Model>,
     pub radius: f32,
+    pub material: MaterialId,
 }
 
 /// A biome that is in the world.
 pub struct Land {
     pub light: Light,
-    /// The baked pieces, and the material they share.
+    /// The baked rocks.
     pub stones: Vec<Stone>,
-    pub stone: MaterialId,
+    /// Flat pictures of plants, from every side.
+    pub plants: Vec<Stone>,
     /// It stands in the sea.
     pub water: bool,
     sky: (InstanceId, Instance),
@@ -172,11 +175,9 @@ impl Way {
 
     /// Goes no farther.
     pub fn leave(self, world: &mut World) {
-        for texture in self
-            .opening
-            .into_iter()
-            .flat_map(|opening| opening.textures)
-        {
+        let Some(opening) = self.opening else { return };
+        let plants = opening.plants.into_iter().flatten();
+        for texture in opening.textures.into_iter().chain(plants) {
             world.remove_texture(texture);
         }
     }
@@ -187,6 +188,8 @@ struct Opening {
     json: Value,
     bin: Vec<u8>,
     textures: Vec<TextureId>,
+    /// What the plants look like, and where they are how deep.
+    plants: Vec<[TextureId; 2]>,
 }
 
 impl Opening {
@@ -212,6 +215,7 @@ impl Opening {
             json: serde_json::from_slice(json).map_err(|error| format!("the land: {error}"))?,
             bin: bin.to_vec(),
             textures: Vec::new(),
+            plants: Vec::new(),
         })
     }
 
@@ -230,9 +234,65 @@ impl Opening {
             self.textures.push(world.add_texture(&texture));
             return Ok(None);
         }
+        let next = self.plants.len();
+        if let Some((name, plant)) = self.plant(next) {
+            let pictures = self.flat(plant);
+            let pictures = pictures.ok_or_else(|| format!("the {name} is damaged"))?;
+            let pictures = pictures.map(|picture| world.add_texture(&picture));
+            self.plants.push(pictures);
+            return Ok(None);
+        }
         let land = self.finish(world, shape);
         land.map(Some)
             .ok_or_else(|| "the land is not complete".to_owned())
+    }
+
+    /// A plant by its number, and what is said of it.
+    fn plant(&self, index: usize) -> Option<(&String, &Value)> {
+        let plants = self.json["scenes"][0]["extras"]["plants"].as_object()?;
+        plants.iter().nth(index)
+    }
+
+    /// The picture with its coverage, and the depth, which the engine reads beside a normal.
+    fn flat(&self, plant: &Value) -> Option<[TextureData; 2]> {
+        let mut color = self.decoded(whole(&plant["color"])?)?;
+        let mask = self.decoded(whole(&plant["mask"])?)?;
+        let mut depth = mask.clone();
+        for ((color, depth), mask) in color
+            .pixels_mut()
+            .zip(depth.pixels_mut())
+            .zip(mask.pixels())
+        {
+            color.0[3] = mask.0[0];
+            depth.0 = [128, 255, 128, mask.0[1]];
+        }
+        let texture = |image: image::RgbaImage, format| TextureData {
+            width: image.width(),
+            height: image.height(),
+            format,
+            // Smaller ones would mix a view with the next.
+            levels: {
+                let wide = image.width() as usize;
+                let mut levels = levels(image.into_raw(), wide);
+                levels.truncate(5);
+                levels
+            },
+            sampler: Sampler {
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                ..Sampler::default()
+            },
+        };
+        Some([
+            texture(color, wgpu::TextureFormat::Rgba8UnormSrgb),
+            texture(depth, wgpu::TextureFormat::Rgba8Unorm),
+        ])
+    }
+
+    fn decoded(&self, image: usize) -> Option<image::RgbaImage> {
+        let bytes = self.view(whole(&self.json["images"][image]["bufferView"])?)?;
+        let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg);
+        Some(decoded.ok()?.into_rgba8())
     }
 
     fn view(&self, index: usize) -> Option<&[u8]> {
@@ -243,9 +303,7 @@ impl Opening {
 
     fn picture(&self, index: usize) -> Option<TextureData> {
         let texture = &self.json["textures"][index];
-        let image = &self.json["images"][whole(&texture["source"])?];
-        let bytes = self.view(whole(&image["bufferView"])?)?;
-        let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).ok()?;
+        let decoded = self.decoded(whole(&texture["source"])?)?;
         let (width, height) = (decoded.width(), decoded.height());
         let normals = self.json["materials"]
             .as_array()?
@@ -262,7 +320,7 @@ impl Opening {
             width,
             height,
             format,
-            levels: levels(decoded.into_rgba8().into_raw(), width as usize),
+            levels: levels(decoded.into_raw(), width as usize),
             sampler: Sampler {
                 address_mode_v: if clamped {
                     wgpu::AddressMode::ClampToEdge
@@ -353,7 +411,7 @@ impl Opening {
 
     fn finish(&mut self, world: &mut World, shape: &LodChain) -> Option<Land> {
         let extras = self.json["scenes"][0]["extras"].clone();
-        let textures = std::mem::take(&mut self.textures);
+        let mut textures = std::mem::take(&mut self.textures);
         let mut materials = BTreeMap::new();
         for (i, material) in self.json["materials"].as_array()?.iter().enumerate() {
             let name = material["name"].as_str()?;
@@ -454,14 +512,59 @@ impl Opening {
                 parts: vec![part],
                 chain,
             });
-            Some(Stone { model, radius })
+            Some((model, radius))
         });
-        let stones: Vec<Stone> = stones.collect::<Option<_>>()?;
+        let stones: Vec<_> = stones.collect::<Option<_>>()?;
         let named = |wanted: &str| {
             let mut all = materials.values();
             all.find(|(name, _)| name == wanted).map(|(_, id)| *id)
         };
-        let stone = named("near").or_else(|| named("sky"))?;
+        let rock = named("near").or_else(|| named("sky"))?;
+        let stones = stones.into_iter().map(|(model, radius)| Stone {
+            model,
+            radius,
+            material: rock,
+        });
+        let stones = stones.collect();
+        let mut all: Vec<_> = materials.into_values().map(|(_, id)| id).collect();
+        let mut plants = Vec::new();
+        for (i, pictures) in std::mem::take(&mut self.plants).into_iter().enumerate() {
+            textures.extend(pictures);
+            let (name, of) = self.plant(i)?;
+            let (center, radius) = (triple(&of["centre"])?, real(&of["radius"])?);
+            let frames = u32::try_from(whole(&of["frames"])?).ok()?;
+            let views = ImpostorLayout::HemiOctahedral;
+            let views = OctahedralImpostor::new(views, frames, center, radius);
+            let material = world.add_material(&StandardMaterial {
+                base_color: Vec3::splat(real(&of["most"])?).extend(1.0),
+                base_color_texture: Some(pictures[0]),
+                normal_map_texture: Some(pictures[1]),
+                unlit: true,
+                alpha_mode: AlphaMode::AlphaToCoverage,
+                impostor: Some(views),
+                ..StandardMaterial::default()
+            });
+            all.push(material);
+            let mesh = world.add_mesh(&views.card());
+            meshes.push(mesh);
+            let mut chain = shape.clone();
+            (chain.center, chain.radius) = (center, radius);
+            chain.max_distance = None;
+            chain.levels.truncate(1);
+            chain.levels[0].min_screen_size = 0.0;
+            let part = Part {
+                name: name.clone(),
+                meshes: vec![mesh],
+            };
+            plants.push(Stone {
+                model: Rc::new(Model {
+                    parts: vec![part],
+                    chain,
+                }),
+                radius: radius * 0.6,
+                material,
+            });
+        }
         let sun = &extras["sun"];
         let bright = exposure(crate::game::EV100);
         Some(Land {
@@ -473,13 +576,13 @@ impl Opening {
             },
             water: !extras["fog"].is_null(),
             stones,
-            stone,
+            plants,
             sky: sky?,
             around,
             flat: real(&extras["flat"]).unwrap_or(900.0),
             meshes,
             textures,
-            materials: materials.into_values().map(|(_, id)| id).collect(),
+            materials: all,
         })
     }
 

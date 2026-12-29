@@ -687,56 +687,71 @@ impl Stage {
         }
     }
 
-    /// The rocks of a biome: large ones with their rubble about them, and single ones.
+    /// The rocks and plants of a land: large rocks with their rubble and bushes about them, and
+    /// single ones.
     fn stones(land: &Land, things: &mut Vec<Thing>, room: &mut Room, seed: u32) {
         let mut dice = Dice::new(seed ^ 0x57a);
         let reach = room.reach;
         let mut order: Vec<&Stone> = land.stones.iter().collect();
         order.sort_by(|a, b| b.radius.total_cmp(&a.radius));
         let (large, small) = order.split_at(order.len().div_ceil(2));
+        let plants: Vec<&Stone> = land.plants.iter().collect();
         let mut put = |room: &mut Room, dice: &mut Dice, of: &[&Stone], at: Vec2, grown: f32| {
-            if of.is_empty() {
-                return None;
-            }
-            let pick = (dice.between(0.0, of.len() as f32) as usize).min(of.len() - 1);
+            let pick = (dice.between(0.0, of.len() as f32) as usize).min(of.len().max(1) - 1);
+            let of = of.get(pick)?;
             let scale = dice.between(0.65, 1.25) * grown;
-            let radius = of[pick].radius * scale;
+            let radius = of.radius * scale;
             if !room.free(at, radius) {
                 return None;
             }
             // The light is in its picture: it is never turned.
             things.push(Thing {
-                model: Rc::clone(&of[pick].model),
+                model: Rc::clone(&of.model),
                 part: 0,
                 base: instance(
-                    of[pick].model.parts[0].meshes[0],
-                    land.stone,
+                    of.model.parts[0].meshes[0],
+                    of.material,
                     afloat(at, 0.0, scale),
                 ),
                 of: Of::Nobody,
             });
             Some(radius)
         };
+        let beside = |dice: &mut Dice, at: Vec2, from: f32, to: f32| {
+            let turn = dice.between(0.0, std::f32::consts::TAU);
+            at + Vec2::from_angle(turn) * dice.between(from, to)
+        };
         for i in 0..60 {
             let near = i % 3 != 0;
-            let at = if near {
-                room.somewhere(&mut dice, 0.0, reach + 60.0)
+            let (at, grown) = if near {
+                (room.somewhere(&mut dice, 0.0, reach + 60.0), 0.9)
             } else {
-                room.somewhere(&mut dice, reach, reach + 420.0)
+                (room.somewhere(&mut dice, reach, reach + 420.0), 1.3)
             };
-            let Some(radius) = put(room, &mut dice, large, at, if near { 0.9 } else { 1.3 }) else {
+            let Some(radius) = put(room, &mut dice, large, at, grown) else {
                 continue;
             };
             for _ in 0..4 {
-                let turn = dice.between(0.0, std::f32::consts::TAU);
-                let beside = at + Vec2::from_angle(turn) * radius * dice.between(0.85, 1.5);
-                put(room, &mut dice, small, beside, 0.8);
+                let to = beside(&mut dice, at, radius * 0.85, radius * 1.5);
+                put(room, &mut dice, small, to, 0.8);
             }
             room.take(at, radius * 0.8);
+            for _ in 0..5 {
+                let to = beside(&mut dice, at, radius, radius * 1.5 + 12.0);
+                put(room, &mut dice, &plants, to, 1.0);
+            }
         }
         for _ in 0..140 {
             let at = room.somewhere(&mut dice, 0.0, reach + 200.0);
             put(room, &mut dice, small, at, 0.9);
+        }
+        // Plants stand together.
+        for _ in 0..90 {
+            let at = room.somewhere(&mut dice, 0.0, reach + 260.0);
+            for _ in 0..6 {
+                let to = beside(&mut dice, at, 0.0, 26.0);
+                put(room, &mut dice, &plants, to, 1.0);
+            }
         }
     }
 
