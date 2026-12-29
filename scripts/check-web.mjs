@@ -1,7 +1,8 @@
 // Opens the built page (or --url) in headless Chromium, drives off by the keyboard, starts over, goes
 // to another view and through the menu, lets the machine driver bring a track to the finish, builds a
 // track piece by piece, drives it, opens it again from its link and from the list, sends a run as a
-// challenge and beats it, goes to the track of the day, and saves pictures.
+// challenge and beats it, goes to the track of the day, starts a track in each land and compares what it
+// draws with a small picture of that land (scripts/lands), and saves pictures.
 //
 //   scripts/build-web.sh && node scripts/check-web.mjs OUT [--url URL] [--renderer webgl2]
 //
@@ -11,7 +12,7 @@
 // frame took, and a step fails when the clock stands still or has run long past when the step should
 // have come, never because the machine is slow.
 import { createServer } from "node:http";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const { chromium } = await import(process.env.PLAYWRIGHT ?? "playwright");
@@ -81,6 +82,25 @@ const lay = async (id, count) => {
   return until(`${id} on the track`, (s) => s.building.pieces === count);
 };
 const picture = (name) => page.screenshot({ path: path.join(out, `${name}.png`), timeout: 120_000 });
+// A picture's 32 by 18 mean colours; written to `file` too if one is named.
+const small = async (png, file) => {
+  const data = `data:image/png;base64,${png.toString("base64")}`;
+  const [texels, tiny] = await page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [32, 18];
+    const context = canvas.getContext("2d");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, 32, 18);
+    return [Array.from(context.getImageData(0, 0, 32, 18).data), canvas.toDataURL("image/png")];
+  }, data);
+  if (file) await writeFile(file, Buffer.from(tiny.split(",")[1], "base64"));
+  return texels;
+};
+// How far apart two of them are on average, of 255.
+const apart = (a, b) => a.reduce((sum, value, i) => sum + Math.abs(value - b[i]), 0) / (a.length * 0.75);
 const press = async (button) => {
   const at = (await until(`the button ${button}`, (s) => s.buttons[button])).buttons[button];
   await page.mouse.click(...at, { delay: 20 });
@@ -256,6 +276,27 @@ try {
   await page.goto(`${base}&day=${named}`);
   const again = await until("the same track from its address", (s) => s.track && s.preparing === null);
   if (again.code !== day.code) throw new Error("the day's address leads to another track");
+
+  // Every land is there, and looks like itself: its small picture lies nearer than any other's. Those of
+  // this run are beside the large ones, to take the places of the old after a change of the looks.
+  const lands = { sea: 1, canyon: 4, snow: 6 };
+  const known = {};
+  for (const land of Object.keys(lands)) {
+    known[land] = await small(await readFile(path.join(import.meta.dirname, `lands/${land}.png`)));
+  }
+  for (const [land, track] of Object.entries(lands)) {
+    await page.goto("about:blank");
+    const from = Date.now();
+    await page.goto(`${base}&track=${track}`);
+    const there = await until(`the ${land}`, (s) => s.track && s.preparing === null && s.ticks === 0);
+    if (there.land !== land) throw new Error(`track ${track} lies in ${there.land}: ${there.notice}`);
+    console.log(`in the ${land} after ${Date.now() - from} ms`);
+    const seen = await small(await picture(`land-${land}`), path.join(out, `lands-${land}.png`));
+    const away = Object.fromEntries(Object.entries(known).map(([name, other]) => [name, apart(seen, other)]));
+    console.log(`the ${land} against the known lands:`, JSON.stringify(away));
+    const nearest = Object.keys(away).sort((a, b) => away[a] - away[b])[0];
+    if (nearest !== land || away[land] > 14) throw new Error(`the ${land} does not look like itself: ${JSON.stringify(away)}`);
+  }
 
   // Two real clients on the same display. Pairing is covered against the real service upstream.
   await page.goto(new URL("./split.html?renderer=webgl2&track=1", page.url()).href);

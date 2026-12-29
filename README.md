@@ -18,6 +18,10 @@ ghosts: the next medal's, and your own best. Every checkpoint says how far ahead
 The physics is exact: the same driving gives the same time, to the hundredth, on every machine and in
 every browser.
 
+**Three lands.** Tarmac runs over a shallow sea among green islands, dirt through a red canyon in the evening, and
+ice down a frozen fjord. Land, sky and rocks were rendered ahead of time in Blender, with all their light and
+shadow, so the game only has to draw the road and the car.
+
 There are ten tracks that begin gently and end with everything at once, and any number of others: a
 seed becomes a track, and three machine drivers have to drive it to the finish in the real simulation
 before you see it. Their runs are the bronze, silver and gold times.
@@ -174,7 +178,7 @@ game. Tracks of older versions keep opening. Times do not outlive a change of th
 ## Running it
 
 ```sh
-scripts/fetch-kit.sh                                           # the models, once
+scripts/fetch-kit.sh && scripts/fetch-biomes.sh                # the models and the lands, once
 cargo run --release -p race-master-client                      # the game
 cargo run --release -p race-master-client -- --seed 4711 --level 4
 scripts/build-web.sh                                           # the page, in web/dist
@@ -189,6 +193,7 @@ drivers and the generator, on [physics-engine](https://github.com/moritzbrantner
 `race-master-client` shows it with [render-engine](https://github.com/moritzbrantner/render-engine).
 The models are made in Blender by scripts, as asset-tooling's
 [stunt-track kit](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/stunt-track-kit.md).
+The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s, baked in Blender too.
 [AGENTS.md](AGENTS.md) says where things are and how they are checked,
 [docs/handling.md](docs/handling.md) has the car in numbers, and
 [docs/decisions/atlas.md](docs/decisions/atlas.md) what is decided and what is open.

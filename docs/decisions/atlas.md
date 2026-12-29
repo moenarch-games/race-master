@@ -12,6 +12,15 @@ what is recommended; nothing below "Open" is decided.
 - **Players build tracks.** 2026-12-25: "start the track editor milestone for Race Master". That there is
   an editor is decided; how it works is not, and each choice in it is a question below.
 - **Art comes from Blender.** Said for the sister games ("use Blender of course") and taken over here.
+- **There are biomes, and they are rendered ahead of time.** 2026-12-28: "In Race Master, we should have
+  different biomes. I really want to make use of graphics there, I think we can get a lot out of statically
+  rendering stuff". Asked what that means, the owner chose to bake it in Blender: "Everything that never moves
+  is rendered ahead of time: light and shadow baked into the scenery, the sky and the far landscape as
+  pre-rendered panoramas, distant things as flat pictures. The game then only draws the car and the road
+  live, so it can look far richer than it could compute at 300 km/h."
+- **A biome is looks and its own surface.** 2026-12-28, asked whether a biome changes the driving: "Each biome
+  has its look and leans on one surface the game already has: tarmac over the sea, dirt in a desert or
+  canyon, ice in snow. No new physics; stored times stay valid."
 
 What follows from the direction (short tracks from pieces, instant restarts, one fast arcade car,
 medals, ghosts, exact times) is an interpretation. The parts of it that could well have gone otherwise
@@ -126,9 +135,23 @@ are listed as open.
   bodied open-wheeler in five skins, orange and white rails, sandstone rocks
   ([review pictures](https://github.com/moritzbrantner/asset-tooling/tree/main/review/stunt-track-kit)).
   *Recommended:* the owner looks at the car and one bend and says what to change; both are one recipe.
-- **Where does it take place?** Now: roads on slender pylons over a shallow sea, with sandbanks, rocks,
-  boats, a lighthouse, a crane, seats for a crowd and wind turbines. *Recommended:* keep; it is bright, nothing hides the road, and it
-  belongs to no other game.
+- **Which biomes?** Now: three. A shallow sea among green islands at noon, a red canyon in the evening, and a
+  frozen fjord under a low winter sun. Their land is real ground (elevation data of the USGS), so that no
+  form in it is made up. *Recommended:* these three; a fourth (a wood in autumn, a city at night) once the
+  owner has driven one track in each and says which one falls behind.
+- **Which track lies where?** Now: the road decides. With more than a twentieth of ice it lies in the fjord,
+  with more than 15 % of dirt in the canyon, else at sea. That holds for every seed, every track of the day
+  and every old link, and stays so for ever. Of the ten, First Flight and First Frost are placed by hand;
+  five lie at sea, two in the canyon, three in the fjord. *Recommended:* keep; a land then says what the
+  road will ask for.
+- **Does a builder choose the land?** Now: yes, under "Around" in the palette, at any time. A new track begins
+  at sea and does not move by itself. The choice travels in the link, times do not belong to it, and tracks
+  of older versions follow the rule above. *Recommended:* keep.
+- **How much may a land cost to load?** Now: a land is fetched when a track first lies in it, not before; the
+  numbers are in the [README](../../README.md#the-lands). *Recommended:* up to 10 MB a land; beyond that
+  the pictures get sharper only where nobody looks at 300 km/h.
+- **What hour is it?** Now: one hour for each land, because its light is baked. *Recommended:* keep; another
+  hour is another bake of the same land, for a tour of its own if one is wanted.
 - **Which views?** Now: a chase camera that turns over with the car in loops, and one from the bonnet.
   *Recommended:* add a free camera for watching ghosts together with replays.
 
@@ -180,6 +203,14 @@ Not the owner's decisions; written down so that they can be questioned.
   simulation's `pieces.json`.
 - **Which build of the kit the game draws is pinned**, and Renovate raises the pin when a new one is
   published, as Shade does. A build that changes the shape of a piece fails the test and waits for a person.
+- **The lands live in [biome-kit](https://github.com/moritzbrantner/biome-kit)**, a repository of their own like
+  the other kits: each is one glTF file with its pictures in it. The game pins a release and its hash. If a
+  land does not arrive, the track lies in the old sea, and the game says so.
+- **The ground near the track is lit live, all else is baked.** The shadows of the road and the car have to
+  fall on it. It takes its colours from the same bake as the land around it, and the land's picture fades
+  over it.
+- **The rocks beside the road are never turned.** Their light is in their pictures, so a turned one would be lit
+  from the wrong side.
 - **No game without the kit.** The first version drew stand-ins made in code. They went when the kit
   came: two looks to keep alike are worse than a script that must run once.
 
@@ -187,10 +218,6 @@ Not the owner's decisions; written down so that they can be questioned.
 
 Worked around here; the workarounds go when the issues are closed.
 
-- A camera cannot roll, so the world turns about the eye in loops
-  ([render-engine#691](https://github.com/moritzbrantner/render-engine/issues/691)).
-- The WebGL 2 lane cuts off beyond 2000 m unless the page sets a far plane
-  ([render-engine#690](https://github.com/moritzbrantner/render-engine/issues/690)).
 - A playing sound's pitch cannot follow the engine, which is a row of 14 tones instead
   ([game-audio#28](https://github.com/moritzbrantner/game-audio/issues/28)).
 - A kit's parts do not say which node they come from, so the client reads their names itself

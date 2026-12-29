@@ -39,7 +39,7 @@ use race_master_sim::series::{SERIES, TOURS, Tour};
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{Placed, Spot, Track};
 use race_master_sim::{TICK, TICKS};
-use render_engine::glam::{Mat4, Vec2, Vec3};
+use render_engine::glam::{Vec2, Vec3};
 use render_engine::grading::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use render_engine::scene::{
     Ambient, Camera as Lens, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun, SunShadows,
@@ -1763,6 +1763,16 @@ fn scene(view: &View, light: Option<&Light>) -> Scene {
         }
         None => (SUN.normalize(), Vec3::new(1.0, 0.92, 0.80), 44_000.0),
     };
+    let haze = FogFalloff::Linear {
+        start: models::CLEAR,
+        end: models::HAZY,
+    };
+    let air = match light {
+        Some(light) => light
+            .air
+            .map(|(color, density)| (color, FogFalloff::Exponential { density })),
+        None => Some((models::HAZE, haze)),
+    };
     Scene {
         camera: Lens {
             eye: view.eye,
@@ -1797,12 +1807,9 @@ fn scene(view: &View, light: Option<&Light>) -> Scene {
         },
         environment: light.map(|light| light.around.clone()),
         // The pictures of a baked land hold its air already.
-        fog: light.is_none().then(|| Fog {
-            color: models::HAZE.extend(1.0),
-            falloff: FogFalloff::Linear {
-                start: models::CLEAR,
-                end: models::HAZY,
-            },
+        fog: air.map(|(color, falloff)| Fog {
+            color: color.extend(1.0),
+            falloff,
             ..Fog::default()
         }),
         overlay: Vec::new(),

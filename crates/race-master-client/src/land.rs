@@ -34,6 +34,9 @@ pub struct Light {
     pub sun: Vec3,
     pub sunlight: Vec3,
     pub around: EnvironmentMap,
+    /// The air's colour, and how much of what lies behind it a metre takes, where the pictures do not
+    /// hold it already.
+    pub air: Option<(Vec3, f32)>,
 }
 
 /// How bright the picture of a scene of 1 cd/m² is at the exposure value of the game's camera.
@@ -53,6 +56,8 @@ pub struct Land {
     /// The baked pieces, and the material they share.
     pub stones: Vec<Stone>,
     pub stone: MaterialId,
+    /// It stands in the sea.
+    pub water: bool,
     sky: (InstanceId, Instance),
     /// The land, its rim and the ground, which grow with the track.
     around: Vec<(InstanceId, Instance)>,
@@ -276,7 +281,9 @@ impl Opening {
         let bytes = self.view(whole(&accessor["bufferView"])?)?;
         Some(match whole(&accessor["componentType"])? {
             5126 => bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect(),
             5121 => bytes.iter().map(|&b| f32::from(b) / 255.0).collect(),
@@ -289,26 +296,39 @@ impl Opening {
         let attributes = &primitive["attributes"];
         let positions: Vec<Vec3> = self
             .numbers(&attributes["POSITION"])?
-            .chunks_exact(3)
-            .map(Vec3::from_slice)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .copied()
+            .map(Vec3::from_array)
             .collect();
         let uvs = self.numbers(&attributes["TEXCOORD_0"])?;
         let colors = if attributes["COLOR_0"].is_null() {
             Vec::new()
         } else {
             let colors = self.numbers(&attributes["COLOR_0"])?;
-            colors.chunks_exact(4).map(Vec4::from_slice).collect()
+            colors
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(Vec4::from_array)
+                .collect()
         };
         let indices = &self.json["accessors"][whole(&primitive["indices"])?];
         let bytes = self.view(whole(&indices["bufferView"])?)?;
         let indices = if whole(&indices["componentType"])? == 5123 {
             bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|b| u32::from(u16::from_le_bytes([b[0], b[1]])))
                 .collect()
         } else {
             bytes
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect()
         };
@@ -316,7 +336,13 @@ impl Opening {
             // The pictures hold the light already, and the live ground is level.
             normals: vec![Vec3::Y; positions.len()],
             tangents: vec![Vec4::new(1.0, 0.0, 0.0, 1.0); positions.len()],
-            uvs: uvs.chunks_exact(2).map(Vec2::from_slice).collect(),
+            uvs: uvs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(Vec2::from_array)
+                .collect(),
             colors,
             positions,
             indices,
@@ -443,7 +469,9 @@ impl Opening {
                 sun: -triple(&sun["to"])?.normalize(),
                 sunlight: triple(&sun["light"])? / bright,
                 around: self.cubes(&extras["environment"], 1.0 / bright)?,
+                air: triple(&extras["fog"]["color"]).zip(real(&extras["fog"]["density"])),
             },
+            water: !extras["fog"].is_null(),
             stones,
             stone,
             sky: sky?,

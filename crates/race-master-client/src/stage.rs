@@ -211,7 +211,7 @@ pub struct Stage {
     sky: (InstanceId, Instance),
     sea: (InstanceId, Instance),
     /// What is not the sea's hides it.
-    hidden: bool,
+    hidden: [bool; 2],
     /// The parts of each car.
     cars: Vec<Vec<InstanceId>>,
 }
@@ -411,7 +411,7 @@ impl Stage {
         Ok(Self {
             sky: (world.add_instance(dome), dome),
             sea: (world.add_instance(sheet), sheet),
-            hidden: false,
+            hidden: [false; 2],
             land: None,
             kit,
             track: Layer::default(),
@@ -440,16 +440,18 @@ impl Stage {
         if let Some(land) = std::mem::replace(&mut self.land, land) {
             land.leave(world);
         }
-        if self.hidden != self.land.is_some() {
-            self.hidden = !self.hidden;
-            for (id, base) in [&mut self.sea, &mut self.sky] {
-                if self.hidden {
+        let dry = self.land.as_ref().is_some_and(|land| !land.water);
+        let hidden = [dry, self.land.is_some()];
+        for (i, (id, base)) in [&mut self.sea, &mut self.sky].into_iter().enumerate() {
+            match (self.hidden[i], hidden[i]) {
+                (false, true) => {
                     world.remove_instance(*id);
-                } else {
-                    *id = world.add_instance(*base);
                 }
+                (true, false) => *id = world.add_instance(*base),
+                _ => {}
             }
         }
+        self.hidden = hidden;
     }
 
     /// The palette's pictures.
@@ -516,8 +518,10 @@ impl Stage {
             let farthest = (room.middle - middle).length() + room.reach;
             land.settle(world, middle, farthest);
             Self::stones(land, &mut things, &mut room, seed);
-            self.track.settle(world, things);
-            return;
+            if !land.water {
+                self.track.settle(world, things);
+                return;
+            }
         }
         match coast {
             Coast::About(seed) => {
@@ -924,10 +928,11 @@ impl Stage {
         for ((id, base), at) in [
             (&mut self.sea, under),
             (&mut self.sky, eye.with_y(eye.y * 0.2)),
-        ] {
-            if self.hidden {
-                break;
-            }
+        ]
+        .into_iter()
+        .zip(self.hidden)
+        .filter_map(|(what, hidden)| (!hidden).then_some(what))
+        {
             let mut moved = *base;
             moved.world_from_local = Mat4::from_translation(at) * base.world_from_local;
             world.set_instance(*id, moved);

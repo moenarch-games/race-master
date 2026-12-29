@@ -1,8 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Only the pin of the models moves by itself; engine revisions are raised by hand.",
+  "description": "Only the pins of the models and the lands move by themselves; engine revisions are raised by hand.",
   "extends": [
     "github>moritzbrantner/asset-tooling//renovate/asset-releases"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The lands: the list of hashes of a biome-kit release, and its own hash.",
+      "managerFilePatterns": ["/(^|/)biomes\\.pin\\.json$/"],
+      "matchStrings": [
+        "\"release\":\\s*\"(?<depName>biome-kit)\",\\s*\"filesUrl\":\\s*\"https://github\\.com/moritzbrantner/biome-kit/releases/download/(?<currentValue>v\\d+)/SHA256SUMS\",\\s*\"filesSha256\":\\s*\"(?<currentDigest>[0-9a-f]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "packageNameTemplate": "moritzbrantner/biome-kit",
+      "versioningTemplate": "regex:^v(?<major>\\d+)$"
+    }
   ],
   "enabledManagers": [
     "custom.regex"
