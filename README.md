@@ -175,6 +175,25 @@ driver or you. A run that makes the link longer than 8,000 characters stays out,
 in the list writes everything to a file at any time; it is read again from the menu or dropped onto the
 game. Tracks of older versions keep opening. Times do not outlive a change of the physics.
 
+## The lands
+
+Every track lies in one of three lands, by what its road is made of: ice in the frozen fjord, much dirt in the red
+canyon, all others over the shallow sea. Whoever builds a track can choose another (**Around** in the palette). The land
+is looks alone: it changes no road, no time and no ghost.
+
+A land is one file of [biome-kit](https://github.com/moritzbrantner/biome-kit), pinned in `assets/biomes.pin.json`. The
+page fetches it when a track there is opened, so the first track waits for one land, not for three. If a file does not
+come, the game goes on over the plain sea and says so.
+
+SIZES
+
+| | |
+| --- | --- |
+| ![A bend in the red canyon](docs/pictures/canyon.jpg) | ![A loop in the frozen fjord](docs/pictures/fjord.jpg) |
+
+Skies, surfaces, rocks and plants of the lands are from [Poly Haven](https://polyhaven.com) (CC0 1.0). Their hills were
+shaped from elevation data of the U.S. Geological Survey's 3D Elevation Program (public domain).
+
 ## Running it
 
 ```sh

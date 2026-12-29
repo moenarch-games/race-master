@@ -935,12 +935,9 @@ fn read_road(bytes: Vec<u8>) -> Result<Vec<Placed>, Unread> {
 }
 
 fn read_biome(bytes: &[u8]) -> Result<Biome, Unread> {
-    let [number, sealed] = bytes else {
+    let [number] = bytes else {
         return Err(Unread::Damaged);
     };
-    if sum(&[*number]) != *sealed {
-        return Err(Unread::Damaged);
-    }
     BIOMES
         .get(usize::from(*number))
         .copied()
