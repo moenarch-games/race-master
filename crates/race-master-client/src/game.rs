@@ -590,10 +590,7 @@ impl Game {
                 Ok(land) => land,
                 Err(why) => {
                     crate::log(&format!("{}: {why}", to.name()));
-                    self.say(format!(
-                        "{} did not arrive: here is plain water",
-                        to.name()
-                    ));
+                    self.say(format!("{} did not arrive: here is plain water", to.name()));
                     self.missing.push(to);
                     return self.travel(gpu, to);
                 }
@@ -1760,14 +1757,14 @@ fn scene(view: &View, light: Option<&Light>) -> Scene {
         }
         None => (SUN.normalize(), Vec3::new(1.0, 0.92, 0.80), 44_000.0),
     };
+    let fill = light.map_or(Vec3::new(7_400.0, 8_800.0, 10_000.0), |light| light.fill);
     let haze = FogFalloff::Linear {
         start: models::CLEAR,
         end: models::HAZY,
     };
     let air = match light {
-        Some(light) => light
-            .air
-            .map(|(color, density)| (color, FogFalloff::Exponential { density })),
+        // The pictures of a baked land hold its air already.
+        Some(_) => None,
         None => Some((models::HAZE, haze)),
     };
     Scene {
@@ -1799,11 +1796,10 @@ fn scene(view: &View, light: Option<&Light>) -> Scene {
         spot_lights: Vec::new(),
         shadow_maps: ShadowMapSizes::default(),
         ambient: Ambient {
-            color: Vec3::new(0.74, 0.88, 1.0),
-            brightness: if light.is_some() { 0.0 } else { 10_000.0 },
+            color: fill / fill.max_element(),
+            brightness: fill.max_element(),
         },
         environment: light.map(|light| light.around.clone()),
-        // The pictures of a baked land hold its air already.
         fog: air.map(|(color, falloff)| Fog {
             color: color.extend(1.0),
             falloff,

@@ -35,9 +35,8 @@ pub struct Light {
     pub sun: Vec3,
     pub sunlight: Vec3,
     pub around: EnvironmentMap,
-    /// The air's colour, and how much of what lies behind it a metre takes, where the pictures do not
-    /// hold it already.
-    pub air: Option<(Vec3, f32)>,
+    /// Light without a side, cd/m²: what the road's other parts throw into a loop or under a bridge.
+    pub fill: Vec3,
 }
 
 /// How bright the picture of a scene of 1 cd/m² is at the exposure value of the game's camera.
@@ -71,6 +70,8 @@ pub struct Land {
     materials: Vec<MaterialId>,
 }
 
+/// How much of the light on open ground reaches every corner.
+const FILL: f32 = 0.12;
 /// The sky's radius: beyond all land.
 const DOME: f32 = 60_000.0;
 /// How far the land lies above the live ground, so that the two do not fight for the same place.
@@ -418,6 +419,7 @@ impl Opening {
             let texture = |of: &Value| textures.get(whole(&of["index"])?).copied();
             let color = texture(&material["pbrMetallicRoughness"]["baseColorTexture"])?;
             let most = |of: &str| real(&extras[of]);
+            let fades = matches!(name, "seam" | "haze");
             let made = match name {
                 "ground" => StandardMaterial {
                     base_color: Vec3::splat(most("ground_most")? / real(&extras["tile_mean"])?)
@@ -434,19 +436,19 @@ impl Opening {
                 },
                 _ => StandardMaterial {
                     base_color: Vec3::splat(match name {
-                        "sky" => real(&extras["sky"]["most"])?,
+                        "sky" | "haze" => real(&extras["sky"]["most"])?,
                         "near" => most("near_most")?,
                         _ => most("land_most")?,
                     })
                     .extend(1.0),
                     base_color_texture: Some(color),
                     unlit: true,
-                    alpha_mode: if name == "seam" {
+                    alpha_mode: if fades {
                         AlphaMode::Blend
                     } else {
                         AlphaMode::Opaque
                     },
-                    depth_bias: if name == "seam" {
+                    depth_bias: if fades {
                         DepthBias::DECAL
                     } else {
                         DepthBias::NONE
@@ -567,14 +569,17 @@ impl Opening {
         }
         let sun = &extras["sun"];
         let bright = exposure(crate::game::EV100);
+        let (to, light) = (triple(&sun["to"])?, triple(&sun["light"])?);
+        // What a level white square metre in the sun sends back.
+        let level = (light * to.y + triple(&extras["level_sky"])?) / std::f32::consts::PI;
         Some(Land {
             light: Light {
-                sun: -triple(&sun["to"])?.normalize(),
-                sunlight: triple(&sun["light"])? / bright,
+                sun: -to.normalize(),
+                sunlight: light / bright,
                 around: self.cubes(&extras["environment"], 1.0 / bright)?,
-                air: triple(&extras["fog"]["color"]).zip(real(&extras["fog"]["density"])),
+                fill: level * FILL / bright,
             },
-            water: !extras["fog"].is_null(),
+            water: extras["water"] == true,
             stones,
             plants,
             sky: sky?,

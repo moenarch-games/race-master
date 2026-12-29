@@ -839,8 +839,9 @@ impl Stage {
             // Nothing makes way for a road so far out.
             groups.push((self.model("wind.tower", tower, Of::Nobody), at, 0.0));
         }
-        // Land far away.
-        for i in 0..6usize {
+        // Land far away, where the pictures have none.
+        let far = if self.land.is_some() { 0 } else { 6 };
+        for i in 0..far {
             let turn = i as f32 * 1.05 + dice.between(-0.3, 0.3);
             let far = dice.between(2300.0, 3000.0);
             let at = middle + Vec2::new(turn.sin(), turn.cos()) * far;
