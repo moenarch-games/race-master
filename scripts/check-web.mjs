@@ -295,7 +295,7 @@ try {
     const away = Object.fromEntries(Object.entries(known).map(([name, other]) => [name, apart(seen, other)]));
     console.log(`the ${land} against the known lands:`, JSON.stringify(away));
     const nearest = Object.keys(away).sort((a, b) => away[a] - away[b])[0];
-    if (nearest !== land || away[land] > 14) throw new Error(`the ${land} does not look like itself: ${JSON.stringify(away)}`);
+    if (nearest !== land || away[land] > 14) problems.push(`the ${land} does not look like itself: ${JSON.stringify(away)}`);
   }
 
   // Two real clients on the same display. Pairing is covered against the real service upstream.
