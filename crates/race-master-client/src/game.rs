@@ -194,8 +194,9 @@ pub struct Game {
     camera: Camera,
     preparing: Option<Preparing>,
     ready: Option<Ready>,
-    /// Where the stage lies, the way to another land, and those that cannot be reached.
-    lies: Biome,
+    /// Where the stage lies, none being the plain sea the game always has; the way to another land,
+    /// and those that cannot be reached.
+    lies: Option<Biome>,
     way: Option<Way>,
     missing: Vec<Biome>,
     /// A track that is ready, but its land is not.
@@ -303,7 +304,7 @@ impl Game {
             camera,
             preparing: None,
             ready: None,
-            lies: Biome::Sea,
+            lies: None,
             way: None,
             missing: Vec::new(),
             waiting: None,
@@ -565,13 +566,9 @@ impl Game {
     }
 
     /// Goes on toward a land for a step; whether the stage lies there. What cannot be reached is the
-    /// sea instead.
+    /// plain sea instead.
     fn travel(&mut self, gpu: &mut Gpu, to: Biome) -> bool {
-        let to = if self.missing.contains(&to) {
-            Biome::Sea
-        } else {
-            to
-        };
+        let to = Some(to).filter(|to| !self.missing.contains(to));
         if self.lies == to {
             if let Some(way) = self.way.take() {
                 way.leave(&mut gpu.world);
@@ -579,7 +576,7 @@ impl Game {
             return true;
         }
         let mut land = None;
-        if to != Biome::Sea {
+        if let Some(to) = to {
             if self.way.as_ref().is_none_or(|way| way.to != to)
                 && let Some(other) = self.way.replace(Way::new(to))
             {
@@ -594,11 +591,11 @@ impl Game {
                 Err(why) => {
                     crate::log(&format!("{}: {why}", to.name()));
                     self.say(format!(
-                        "{} did not arrive: the track lies at sea",
+                        "{} did not arrive: here is plain water",
                         to.name()
                     ));
                     self.missing.push(to);
-                    return self.travel(gpu, Biome::Sea);
+                    return self.travel(gpu, to);
                 }
             };
         }
@@ -1713,7 +1710,7 @@ impl Game {
             "notice": self.notice.as_ref().map(|(text, _)| text),
             "menu": self.menu.map(|tab| format!("{tab:?}")),
             "camera": self.camera.mount.name(),
-            "land": self.lies.id(),
+            "land": self.lies.map(Biome::id),
             "frame_ms": self.frame * 1000.0,
             "buttons": buttons,
         })
