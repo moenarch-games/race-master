@@ -423,13 +423,13 @@ const NEW_FIGURES: &[Figure] = &[
         "half loop up",
         4,
         [0.0, 0.0, 0.0, 0.0, 2.0],
-        &["boost", "straight-2", "half-loop-up", "straight-2"],
+        &["boost", "straight-2", "half-loop-up<", "straight-2"],
     ),
     figure(
         "half loop down",
         4,
         [0.0, 0.0, 0.0, 0.0, 2.0],
-        &["straight-2", "half-loop-down", "straight-2"],
+        &["straight-2", "half-loop-down<", "straight-2"],
     ),
 ];
 

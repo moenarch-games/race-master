@@ -9,7 +9,7 @@ use super::{
 use crate::build::{Builder, Hand, Kind};
 use crate::camera::View;
 use crate::controls;
-use crate::palette::{self, Group, short};
+use crate::palette::{self, Group};
 use crate::pictures;
 use crate::prepare::LEVEL_NAMES;
 use race_master_sim::biome::BIOMES;
@@ -269,9 +269,13 @@ impl Hud {
                     let picture = other.unwrap_or(piece);
                     let on = held.is_some_and(|held| palette::shown(held) == piece);
                     let place = Vec2::new(x, y + 15.0 * s);
-                    let name = short(&PIECES[usize::from(piece)].id);
+                    let (name, climb) = palette::label(piece);
                     let button = Button::Tile(piece);
                     self.tile(shown, (place, tile), &name, u32::from(picture), on, button);
+                    if let Some(climb) = climb {
+                        let at = place + Vec2::new(tile.x - 7.0 * s, 9.0 * s);
+                        self.text(&climb, at, 10.5, accent(), Side::Right);
+                    }
                     x += tile.x;
                 }
                 x += gap;

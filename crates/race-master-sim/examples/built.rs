@@ -45,8 +45,8 @@ const PLANS: &[Plan] = &[
         "Upper Deck",
         "Over your own head onto the road above, and over your head down again",
         6,
-        "start straight-2 boost straight-2 straight-2 half-loop-up straight gate bend-3-l boost> straight-2 \
-         half-loop-down straight-2 bend-3-l straight finish",
+        "start straight-2 boost straight-2 straight-2 half-loop-up-l straight gate bend-3-r boost> straight-2 \
+         half-loop-down-r straight-2 bend-3-l straight finish",
     ),
     (
         "Barrel Road",

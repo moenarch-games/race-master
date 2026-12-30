@@ -139,7 +139,7 @@ fn place(part: &Placed) -> String {
         "finish" => "last straight",
         known => known,
     };
-    let turns = matches!(stem, "bend" | "bank" | "bowl" | "wall");
+    let turns = matches!(stem, "bend" | "bank" | "bowl" | "wall" | "half");
     let side = match id.rsplit('-').next() {
         Some("l") if turns => "left ",
         Some("r") if turns => "right ",

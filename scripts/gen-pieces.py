@@ -154,17 +154,27 @@ def leap(kicker, gap, land, height_at, top, settle=2.4):
     return line(length, height), [[0.0, lip / length], [touch / length, 1.0]]
 
 
-# How the half loop bends: towards the car's head, to its right, and how it rolls over, in twentieths of a metre by twelve
-# even bumps along its length. They were fitted, for no simple curve will do: over the top it still has to press a car on
-# while that hangs with its head down, so the road goes on curving down there, and turns over as it does. Of a car that
-# comes to it at 48 to 78 m/s, and one that takes it the other way round at 40 to 70, it asks no more than 0.42 of the
-# grip sideways, and presses it on with 14 to 220 m/s² everywhere.
-HALF_LOOP = {
-    "over": [-0.019, 0.022, 0.1079, 0.2843, 0.4457, 0.4742, 0.5777, 0.5704, 0.3496, 0.2377, 0.0272, 0.2594],
-    "aside": [0.0595, 0.0655, 0.1343, 0.1456, -0.1453, -0.3086, -0.3937, -0.2576, -0.1553, -0.1201, 0.0266, 0.2392],
-    "roll": [0.3451, -0.2885, -0.3554, 0.1591, 0.435, 0.0026, -0.1029, 0.0929, 0.4064, 0.6468, 0.5091, 0.3986],
-    "length": 228.632,
-    "to": (0.0, 32.0, 0.0),
+# How the half loops to the left bend, as they are driven upwards: towards the car's head, to its right, and how they roll
+# over, in twentieths of a metre by fourteen even bumps along their length. They were fitted, for no simple curve will do:
+# over the top the road still has to press on a car that hangs with its head down, so it goes on curving as it turns over.
+# Two things hold a car there that a press alone does not tell of. The road asks next to nothing sideways, and it rolls
+# slowly, and faster only bit by bit: a body cannot follow a quick twist, and its wheels come off. The way down has a shape
+# of its own, as the twist comes first there and at more speed.
+HALF_LOOPS = {
+    "up": {
+        "over": [-0.0096, 0.0083, 0.2855, 0.433, 0.1539, 0.2469, 0.4114, 0.4458, 0.2526, 0.335, 0.0713, 0.1665, 0.0704, 0.0542],
+        "aside": [-0.0353, -0.0413, 0.0287, 0.157, -0.0189, -0.0219, -0.008, -0.0862, -0.1211, 0.0217, -0.0781, -0.1212, -0.0786, -0.0658],
+        "roll": [-0.3047, 0.0543, -0.1959, -0.3361, -0.5029, -0.2049, 0.1392, 0.4768, 0.4045, 0.3139, -0.137, -0.0324, 0.392, 0.4703],
+        "length": 270.466,
+        "to": (-96.0, 32.0, 0.0),
+    },
+    "down": {
+        "over": [0.0834, 0.1934, 0.1934, 0.1437, 0.1842, 0.2444, 0.3353, 0.37, 0.3856, 0.32, 0.221, 0.1267, -0.0031, 0.0252],
+        "aside": [-0.0182, -0.005, 0.002, 0.0021, -0.0185, -0.0244, -0.0179, -0.0321, -0.0205, -0.0071, -0.0125, -0.019, -0.0185, -0.0315],
+        "roll": [-0.1609, -0.1863, -0.259, -0.2943, -0.2717, -0.1587, 0.0271, 0.2143, 0.2539, 0.176, 0.1418, 0.212, 0.2967, 0.2984],
+        "length": 287.578,
+        "to": (-96.0, 32.0, 0.0),
+    },
 }
 
 
@@ -173,12 +183,13 @@ def bump(u):
     return 1.5 * (2 / 3 - u * u + u**3 / 2 if u < 1 else (2 - u) ** 3 / 6 if u < 2 else 0.0)
 
 
-def half_loop(down):
-    count = len(HALF_LOOP["over"])
-    length, dense = HALF_LOOP["length"], 3200
+def half_loop(side, down):
+    shape = HALF_LOOPS["down" if down else "up"]
+    count = len(shape["over"])
+    length, dense = shape["length"], 3200
 
     def rate(name, t):
-        return 0.05 * sum(k * bump(t * (count + 3) - (i + 2)) for i, k in enumerate(HALF_LOOP[name]))
+        return 0.05 * sum(k * bump(t * (count + 3) - (i + 2)) for i, k in enumerate(shape[name]))
 
     p, r, n, f = (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)
     ds = length / dense
@@ -200,7 +211,7 @@ def half_loop(down):
         places.append(p)
         ups.append(n)
     # What is missing to the grid, some centimetres, goes over the whole way.
-    exact = HALF_LOOP["to"]
+    exact = shape["to"]
     off = add(exact, places[-1], -1.0)
     if math.dist(off, (0, 0, 0)) > 0.2:
         raise ValueError(f"the half loop ends {off} beside the grid")
@@ -210,6 +221,9 @@ def half_loop(down):
         places = [add(p, exact, -1.0) for p in reversed(places)]
         ups = ups[::-1]
 
+    if side > 0:
+        places, ups = ([(-x, y, z) for x, y, z in rows] for rows in (places, ups))
+
     def of(rows):
         def at(t):
             i = min(dense - 1, int(t * dense))
@@ -218,9 +232,6 @@ def half_loop(down):
         return at
 
     return frames(of(places), of(ups), lambda t: HALF - 1.4 * ease(0.2)(t), dense)
-
-
-ROLL = (8, 8.0)
 
 
 def pieces():
@@ -252,10 +263,10 @@ def pieces():
         put(f"bend-down-2-{name}", bend(2, side, -LEVEL), turn=side, dirt=True)
         put(f"bend-up-3-{name}", bend(3, side, 2 * LEVEL), turn=side, dirt=True)
         put(f"bend-down-3-{name}", bend(3, side, -2 * LEVEL), turn=side, dirt=True)
-    put("half-loop-up", half_loop(False), turn=2)
-    put("half-loop-down", half_loop(True), turn=2)
     for name, side in sides:
-        put(f"roll-{name}", pipe(ahead(ROLL[0] * CELL), lambda t: 2 * math.pi * side * smooth(t), ROLL[1]), turn=0)
+        put(f"half-loop-up-{name}", half_loop(side, False), turn=2)
+        put(f"half-loop-down-{name}", half_loop(side, True), turn=2)
+        put(f"roll-{name}", pipe(ahead(8 * CELL), lambda t: 2 * math.pi * side * smooth(t), 8.0), turn=0)
         put(
             f"wall-over-{name}",
             pipe(ahead(8 * CELL), lambda t: -side * 1.31 * (smooth(t / 0.3) - 2 * smooth((t - 0.32) / 0.36) + smooth((t - 0.7) / 0.3)), 9.0),
