@@ -277,7 +277,7 @@ fn overlap(a: usize, b: usize) -> bool {
 
 fn pair_crossings((a, b): (usize, usize), surface: Surface) -> Vec<Crossing> {
     let (first, second) = (&PIECES[a], &PIECES[b]);
-    let mut builder = Builder::new(12).with("start").with("straight-2");
+    let mut builder = Builder::new(HIGH).with("start").with("straight-2");
     builder = builder.with("straight-2").with("boost").with("straight-2");
     builder = builder.with(leading(first.enters));
     builder.surface = surface;
@@ -294,6 +294,10 @@ fn pair_crossings((a, b): (usize, usize), surface: Surface) -> Vec<Crossing> {
         .map(|(skill, level)| cross(&course, skill, level, pieces(), surface))
         .collect()
 }
+
+/// The level a crossing's track begins on: two half loops down lead sixteen lower, and the sea must
+/// not end the drive.
+const HIGH: i32 = 24;
 
 /// The parts of a crossing's track: the pair is the seventh and eighth.
 const PAIR: usize = 6;

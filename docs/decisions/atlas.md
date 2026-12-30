@@ -62,18 +62,23 @@ are listed as open.
   level up or down (`rise`, `sink`) and bends that climb or fall by one or two levels. A leap that lands higher, half
   loops up and down, a roll and a way from wall to wall close one or two roads each. *Recommended:* keep these;
   the next to add are named in the question after this one, and only if somebody misses them.
-- **What can still not be built?** Now: five of the thirty roads. A leap down four levels in one go (bronze falls
-  short of every one that was tried; two drops do it), a wall ride of 160 m, a wall ride that goes on round a
+- **What can still not be built?** Now: five of the thirty roads. A leap down four levels in one go (bronze fell
+  short of the one that was tried; two drops do it), a wall ride of 160 m, a wall ride that goes on round a
   bend, a pad on a climb, a narrow bend. Pieces for the last two and the long wall were tried, could be driven, and
   were left out: each closes that one road and nothing else, and the palette has 41 tiles already. No piece ends
   leaning, so that every end fits every other. *Recommended:* leave them out until a builder asks; a leaning
   join would double the pieces.
 - **How far does a half loop turn over?** Now: by about 130°, eight levels up or down, and it comes back three
   cells to the side. One that comes back right above itself was tried in some twenty shapes: it asks the car to
-  steer or twists too fast while it hangs, and every driver fell. *Recommended:* keep.
+  steer or twists too fast while it hangs, and at some speeds a driver fell off each of them. *Recommended:* keep.
 - **Do generated tracks get the new pieces?** Now: no. A seed gives the same track as before, and so do the track of
   the day and every old link. "Let the machine go on" in the editor does use them, as nothing is stored by its seed.
-  @@WIDE@@
+  Tried on the seeds 301 to 500 of every level: each still gives a track, at about as many tries. Half of the
+  tracks have two or more of the new pieces on the first two levels and one or more on the others; at the top 34 %
+  have a half loop up and 20 % a roll. Tracks become a little less alike: what a track shares with the one most
+  like it falls from 24, 20, 22, 22 and 30 % to 21, 16, 21, 20 and 28 %, level by level. *Recommended:* not for that
+  alone, as every seed would become another track and its times would go; switch them on together with the next
+  change that makes new tracks anyway.
 - **Which surfaces?** Now: tarmac, dirt and ice. Ice has the grip of neither and rolls as freely as tarmac, so
   that one brakes and turns in before it; wherever a piece exists in dirt it exists in ice, and never in loops
   or walls. The generator lays it from the third level on, a piece or two at a time, where one would brake or
