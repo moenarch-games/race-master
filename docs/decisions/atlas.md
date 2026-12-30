@@ -21,7 +21,6 @@ what is recommended; nothing below "Open" is decided.
 - **A biome is looks and its own surface.** 2026-12-28, asked whether a biome changes the driving: "Each biome
   has its look and leans on one surface the game already has: tarmac over the sea, dirt in a desert or
   canyon, ice in snow. No new physics; stored times stay valid."
-
 - **The three lands stay, and mechanics come before their pictures.** 2026-12-30, shown the three lands that
   were built (a shallow sea among green islands at noon, a red canyon in the evening, a frozen fjord under a
   low winter sun) and asked whether they are the right ones, and whether the weak spots in their pictures
