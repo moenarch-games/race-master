@@ -21,6 +21,13 @@ what is recommended; nothing below "Open" is decided.
 - **A biome is looks and its own surface.** 2026-12-28, asked whether a biome changes the driving: "Each biome
   has its look and leans on one surface the game already has: tarmac over the sea, dirt in a desert or
   canyon, ice in snow. No new physics; stored times stay valid."
+- **The three lands stay, and mechanics come before their pictures.** 2026-12-30, shown the three lands that
+  were built (a shallow sea among green islands at noon, a red canyon in the evening, a frozen fjord under a
+  low winter sun) and asked whether they are the right ones, and whether the weak spots in their pictures
+  should be mended next or mechanics go first: "keep the three lands, mechanics first". The weak spots named
+  to the owner were: rocks in the fjord almost black away from the sun, far ground in the canyon that
+  repeats, dirt close to sand in colour, rocks in the sea still the old ones, and a standstill of up to three
+  seconds while a land loads. They wait. Whether a fourth land comes was not asked and is open below.
 
 What follows from the direction (short tracks from pieces, instant restarts, one fast arcade car,
 medals, ghosts, exact times) is an interpretation. The parts of it that could well have gone otherwise
@@ -135,10 +142,9 @@ are listed as open.
   bodied open-wheeler in five skins, orange and white rails, sandstone rocks
   ([review pictures](https://github.com/moritzbrantner/asset-tooling/tree/main/review/stunt-track-kit)).
   *Recommended:* the owner looks at the car and one bend and says what to change; both are one recipe.
-- **Which biomes?** Now: three. A shallow sea among green islands at noon, a red canyon in the evening, and a
-  frozen fjord under a low winter sun. Their land is real ground (elevation data of the USGS), so that no
-  form in it is made up. *Recommended:* these three; a fourth (a wood in autumn, a city at night) once the
-  owner has driven one track in each and says which one falls behind.
+- **A fourth land?** Now: none; the three are decided above. *Recommended:* a fourth (a wood in autumn, a city
+  at night) once the owner has driven one track in each and says what is missing. The land of the three is
+  real ground (elevation data of the USGS), so that no form in it is made up; a fourth should be too.
 - **Which track lies where?** Now: the road decides. With more than a twentieth of ice it lies in the fjord,
   with more than 15 % of dirt in the canyon, else at sea. That holds for every seed, every track of the day
   and every old link, and stays so for ever. Of the ten, First Flight and First Frost are placed by hand;
