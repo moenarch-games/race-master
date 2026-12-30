@@ -6,6 +6,7 @@ pub const NAME: &str = "Race Master";
 
 mod app;
 mod audio;
+mod bent;
 mod build;
 mod camera;
 mod controls;

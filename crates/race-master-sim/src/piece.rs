@@ -1,32 +1,44 @@
 //! The pieces a track is built from.
 //!
-//! A piece is a road swept along a row of frames, which `pieces.json` holds. That file comes from
-//! the kit that also makes the drawn models (`scripts/gen-pieces.py`), so what is seen, what is hit
-//! and where the next piece joins have one source.
+//! A piece is a road swept along a row of frames. `pieces.json` holds those of the kit that also makes
+//! the drawn models, so what is seen, what is hit and where the next piece joins have one source.
+//! `own-pieces.json` holds those that the kit has no model of yet: `scripts/gen-pieces.py` makes them
+//! by the kit's rules, and the client draws them from the same frames.
 //!
 //! The road is smooth, the frames are not many: between two of them it is a cubic that has both
 //! their places and directions. The mesh the physics gets ([`Piece::mesh`]) is only there to find
 //! which piece is under a wheel; how high the road is and which way it faces is asked of the
 //! cubic. That is why neither the facets of a loop nor the joins between pieces can be felt.
 
+use crate::hash::Hasher;
 use crate::math::{Vector, between, mix};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
 /// The pieces by their numbers. A number is part of every stored track: new ones go to the end.
 pub static PIECES: LazyLock<Vec<Piece>> = LazyLock::new(|| {
-    let kit: Kit = serde_json::from_str(KIT).expect("the kit's pieces");
-    assert_eq!((kit.cell, kit.level), (CELL, LEVEL), "the grid of the kit");
-    kit.pieces.into_iter().map(Piece::new).collect()
+    let read = |text: &str| {
+        let kit: Kit = serde_json::from_str(text).expect("pieces");
+        assert_eq!((kit.cell, kit.level), (CELL, LEVEL), "the grid");
+        kit.pieces.into_iter().map(Piece::new)
+    };
+    let pieces: Vec<Piece> = read(KIT).chain(read(OWN)).collect();
+    assert_eq!(pieces[KIT_PIECES].id, "rise", "the first of the own pieces");
+    pieces
 });
 
 const KIT: &str = include_str!("pieces.json");
+const OWN: &str = include_str!("own-pieces.json");
+/// So many pieces are the kit's, the first ones.
+pub const KIT_PIECES: usize = 42;
 
-/// Names the set of pieces: a run holds only on the pieces it was driven on.
+/// Names the kit's pieces: a run holds only on the pieces it was driven on. The own ones are not in
+/// it, so that a new one costs nobody a time: a track that has one says so itself
+/// ([`crate::track::Track::fingerprint`]).
 #[must_use]
 pub fn fingerprint() -> u32 {
     static PRINT: LazyLock<u32> = LazyLock::new(|| {
-        let mut hasher = crate::hash::Hasher::default();
+        let mut hasher = Hasher::default();
         hasher.bytes(KIT.as_bytes());
         hasher.finish() as u32
     });
@@ -188,6 +200,28 @@ impl Piece {
             exit: raw.exit,
             cells: raw.cells,
         }
+    }
+
+    /// Folds its shape and what is on it into `hasher`.
+    pub fn hash_into(&self, hasher: &mut Hasher) {
+        for frame in &self.frames {
+            hasher.vector(frame.at);
+            hasher.vector(frame.ahead);
+            hasher.vector(frame.up);
+            hasher.real(frame.half);
+        }
+        for part in &self.deck {
+            part.iter().for_each(|&end| hasher.real(end));
+        }
+        for pad in &self.pads {
+            hasher.vector(Vector(pad.from, pad.to, pad.half));
+        }
+        for block in &self.blocks {
+            let [centre, size] = [block.centre, block.size].map(|[x, y, z]| Vector(x, y, z));
+            hasher.vector(centre);
+            hasher.vector(size);
+        }
+        hasher.real(self.gate.unwrap_or(-1.0));
     }
 
     /// The number of the piece called `id`.

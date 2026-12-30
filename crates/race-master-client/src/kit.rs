@@ -1,9 +1,10 @@
 //! The models, by the names asset-tooling's stunt-track kit gives them, each with the coarser
 //! levels it is drawn with from afar. `scripts/fetch-kit.sh` fetches the kit.
 
+use crate::bent::{self, bent};
 use crate::pictures::{Paint, Pictures, Sheet};
 use crate::stage::{gate_over, standing};
-use race_master_sim::piece::PIECES;
+use race_master_sim::piece::{KIT_PIECES, PIECES};
 use race_master_sim::track::PROPS;
 use render_engine::glam::Vec3;
 use render_engine::material::StandardMaterial;
@@ -68,9 +69,11 @@ fn body(skin: usize) -> String {
     format!("car.body-{}", SKINS[skin].to_lowercase())
 }
 
-/// Every name the game draws.
+/// Every name of the kit that the game draws.
 fn names() -> impl Iterator<Item = String> {
-    let pieces = PIECES.iter().map(|piece| format!("track.{}", piece.id));
+    let pieces = PIECES[..KIT_PIECES]
+        .iter()
+        .map(|piece| format!("track.{}", piece.id));
     let rest = NAMES.into_iter().chain(ROCKS).chain(BANKS).chain(HEADS);
     pieces
         .chain((0..SKINS.len()).map(body))
@@ -137,6 +140,9 @@ impl Kit {
             .collect();
         let mut pictures = None;
         let mut meshes: BTreeMap<String, Vec<MeshData>> = BTreeMap::new();
+        // The tile that the pieces are bent from which the kit does not have: part, level, mesh.
+        let mut tile: Vec<(String, usize, MeshData)> = Vec::new();
+        let tiled = format!("track.{}", bent::TILE);
         for name in names() {
             let key = format!("stunt.{name}");
             let failed = |error: render_engine_kits::Error| format!("{key}: {error}");
@@ -168,6 +174,9 @@ impl Kit {
                         let meshes = meshes.entry(name.clone()).or_default();
                         meshes.push(part.mesh.clone());
                     }
+                    if name == tiled {
+                        tile.push((node.clone(), level, part.mesh.clone()));
+                    }
                     let mesh = world.add_mesh(&part.mesh);
                     match parts.iter_mut().find(|part| part.name == node) {
                         Some(part) => part.meshes.push(mesh),
@@ -182,6 +191,35 @@ impl Kit {
                     return Err(format!("{key} loses a part in {}", of.variant));
                 }
             }
+            models.insert(name, Rc::new(Model { parts, chain }));
+        }
+        let slope = models.get(&tiled).ok_or("the kit has no slope")?;
+        let slope = slope.chain.clone();
+        for piece in &PIECES[KIT_PIECES..] {
+            let name = format!("track.{}", piece.id);
+            let mut parts: Vec<Part> = Vec::new();
+            let mut corners = Vec::new();
+            for (node, level, mesh) in &tile {
+                if node == "dirt" && !piece.dirt || node == "rail" && !piece.rails {
+                    continue;
+                }
+                let mesh = bent(mesh, piece);
+                if *level == 0 {
+                    corners.extend(&mesh.positions);
+                }
+                let id = world.add_mesh(&mesh);
+                match parts.iter_mut().find(|part| part.name == *node) {
+                    Some(part) => part.meshes.push(id),
+                    None => parts.push(Part {
+                        name: node.clone(),
+                        meshes: vec![id],
+                    }),
+                }
+                if *level == PICTURED && node != "dirt" {
+                    meshes.entry(name.clone()).or_default().push(mesh);
+                }
+            }
+            let chain = bent::chain(&slope, &corners);
             models.insert(name, Rc::new(Model { parts, chain }));
         }
         let mut pictures = pictures.ok_or("the kit is empty")?;

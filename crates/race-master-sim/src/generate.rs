@@ -362,6 +362,77 @@ const FIGURES: &[Figure] = &[
     ),
 ];
 
+/// Figures of the pieces that came after the generator had settled. A seed's track never has them, or
+/// it would be another one; the stretches that go on with somebody's own road do ([`Stretch`]).
+const NEW_FIGURES: &[Figure] = &[
+    figure(
+        "rise",
+        0,
+        [1.5, 1.0, 1.0, 1.0, 1.0],
+        &["rise", "*rise", "*straight"],
+    ),
+    figure(
+        "sink",
+        0,
+        [1.5, 1.0, 1.0, 1.0, 1.0],
+        &["sink", "*sink", "*straight"],
+    ),
+    figure(
+        "climbing sweep",
+        0,
+        [2.0, 2.0, 1.5, 1.5, 1.5],
+        &["bend-up-3<", "*bend-up-3<", "*straight"],
+    ),
+    figure(
+        "falling sweep",
+        0,
+        [2.0, 2.0, 1.5, 1.5, 1.5],
+        &["bend-down-3<", "*bend-down-3<", "*straight"],
+    ),
+    figure(
+        "climbing bend",
+        1,
+        [0.0, 2.0, 1.5, 1.5, 1.5],
+        &["bend-up-2<", "*bend-down-2>", "straight"],
+    ),
+    figure(
+        "falling bend",
+        1,
+        [0.0, 2.0, 1.5, 1.5, 1.5],
+        &["bend-down-2<", "*bend-up-2>", "straight"],
+    ),
+    figure(
+        "leap up",
+        2,
+        [0.0, 0.0, 2.0, 2.0, 2.0],
+        &["straight-2", "jump-up", "straight"],
+    ),
+    figure(
+        "wall to wall",
+        3,
+        [0.0, 0.0, 0.0, 2.5, 2.0],
+        &["straight", "*boost", "wall-over<", "straight"],
+    ),
+    figure(
+        "roll",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        &["boost", "straight-2", "roll<", "straight-2"],
+    ),
+    figure(
+        "half loop up",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        &["boost", "straight-2", "half-loop-up", "straight-2"],
+    ),
+    figure(
+        "half loop down",
+        4,
+        [0.0, 0.0, 0.0, 0.0, 2.0],
+        &["straight-2", "half-loop-down", "straight-2"],
+    ),
+];
+
 const fn figure(
     id: &'static str,
     level: u8,
@@ -374,6 +445,12 @@ const fn figure(
         weight,
         pieces,
     }
+}
+
+/// The figure of this number, the new ones behind the others.
+fn known(number: usize) -> &'static Figure {
+    let new = number.checked_sub(FIGURES.len());
+    new.map_or_else(|| &FIGURES[number], |new| &NEW_FIGURES[new])
 }
 
 /// How long a track of each level is at least and at most (metres), and the metres from one
@@ -417,6 +494,8 @@ pub struct Generator {
     dirt: bool,
     /// How far from the middle of the grid it may go, in half cells.
     reach: i32,
+    /// Whether it lays [`NEW_FIGURES`] too.
+    wide: bool,
     stage: Stage,
     runs: Vec<Recording>,
     /// Whether the fastest driver has shown that it is slower without its bravery.
@@ -473,12 +552,23 @@ impl Generator {
             figures: Vec::new(),
             dirt: false,
             reach: REACH,
+            wide: false,
             stage: Stage::Laying,
             runs: Vec::new(),
             proved: false,
             beginning,
             before: 0,
             cuts: Vec::new(),
+        }
+    }
+
+    /// The same with [`NEW_FIGURES`], to see what they would make of a seed's track. The game never asks
+    /// for it.
+    #[must_use]
+    pub fn wide(id: TrackId) -> Self {
+        Self {
+            wide: true,
+            ..Self::new(id)
         }
     }
 
@@ -504,6 +594,7 @@ impl Generator {
             *self = Self {
                 before: cuts.len(),
                 cuts,
+                wide: self.wide,
                 ..Self::beginning(self.id, self.beginning + 1)
             };
         }
@@ -676,8 +767,10 @@ impl Generator {
         // Half of the road is laid, and it has little yet of what its level is about.
         let laid: f32 = self.parts.iter().map(|part| part.piece().length).sum();
         let hurry = laid > self.length * 0.45 && self.new_figures() < NEW;
+        let more = if self.wide { NEW_FIGURES } else { &[] };
         let mut weights: Vec<f32> = FIGURES
             .iter()
+            .chain(more)
             .enumerate()
             .map(|(i, figure)| {
                 if usize::from(figure.level) > level {
@@ -695,9 +788,13 @@ impl Generator {
                     weight *= if hurry { 6.0 } else { 1.6 };
                 }
                 match figure.id {
-                    "climb" | "uphill leap" if at > 14 => 0.0,
+                    "climb" | "uphill leap" | "climbing sweep" | "rise" | "leap up" if at > 14 => {
+                        0.0
+                    }
                     "climb" if at < 6 => weight * 2.0,
-                    "fall" | "downhill leap" if at < 8 => 0.0,
+                    "fall" | "downhill leap" | "falling sweep" | "sink" if at < 8 => 0.0,
+                    "half loop up" if at > 10 => 0.0,
+                    "half loop down" if at < 10 => 0.0,
                     "fall" if at > 12 => weight * 2.5,
                     _ => weight,
                 }
@@ -734,8 +831,8 @@ impl Generator {
             // A short straight may as well have a pad at its side.
             let calm = self.parts.iter().rev().take(4);
             let mut calm = calm.clone().all(|part| part.piece().pads.is_empty())
-                && !FIGURES[pick].pieces.iter().any(|id| id.contains("boost"));
-            for &piece in FIGURES[pick].pieces {
+                && !known(pick).pieces.iter().any(|id| id.contains("boost"));
+            for &piece in known(pick).pieces {
                 let piece = match piece.strip_prefix('*') {
                     Some(_) if self.chance.happens(0.5) => continue,
                     Some(maybe) => maybe,
@@ -763,7 +860,7 @@ impl Generator {
 
     /// How many different figures it has that are new on its level.
     fn new_figures(&self) -> usize {
-        let new = |i: usize| FIGURES[i].level == self.id.level;
+        let new = |i: usize| known(i).level == self.id.level;
         let mut laid: Vec<usize> = self.figures.iter().map(|&(_, i)| i).collect();
         laid.sort_unstable();
         laid.dedup();
@@ -871,7 +968,7 @@ impl Stretch {
     pub fn new(track: &Track, end: usize, id: TrackId) -> Self {
         let way = track.up_to(end);
         let others = (0..track.parts.len()).filter(|i| !way.contains(i));
-        let mut generator = Generator::new(id);
+        let mut generator = Generator::wide(id);
         generator.parts = others
             .chain(way.iter().copied())
             .map(|i| track.parts[i])

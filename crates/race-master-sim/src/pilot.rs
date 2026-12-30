@@ -217,7 +217,7 @@ impl Search {
             let here = &course.parts[part];
             let id = here.piece().id.as_str();
             let idle = [
-                "start", "straight", "gate", "boost", "finish", "climb", "fall",
+                "start", "straight", "gate", "boost", "finish", "climb", "fall", "rise", "sink",
             ];
             !idle.iter().any(|name| id.starts_with(name)) || here.surface != Surface::Tarmac
         };
