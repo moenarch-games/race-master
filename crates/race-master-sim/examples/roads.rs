@@ -344,7 +344,10 @@ fn wishes() -> Vec<Wish> {
             6..=20,
             0,
             420.0,
-            |p| both_walls(p) && level_between_walls(p).is_some_and(|m| m < 12.0),
+            |p| {
+                let over = p.iter().any(|p| p.frame.up.1 < 0.0);
+                both_walls(p) && !over && level_between_walls(p).is_some_and(|m| m < 12.0)
+            },
         ),
         wish(
             "A wall ride that goes on round a bend",

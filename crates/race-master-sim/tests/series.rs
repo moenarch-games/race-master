@@ -90,7 +90,7 @@ fn the_series_goes_through_every_land() {
 
 /// Texts of tracks as the versions before wrote them. They must open for ever: add one with every
 /// change of the text, and never change one.
-const OLD: [(&str, usize, usize, u64); 4] = [
+const OLD: [(&str, usize, usize, u64); 5] = [
     // Milestone 1: the road alone.
     (
         "t1g02000040000010d0cjg60g41r1g6a8408fj0883hc9070g80c2h00wa182051g00g0mj",
@@ -119,6 +119,8 @@ const OLD: [(&str, usize, usize, u64); 4] = [
         2,
         17_991_827_194_981_982_285,
     ),
+    // The pieces that the game shapes itself: half loops, up and down.
+    ("t1g0300006000001050g2380r22t2sn10t7420m0r128", 16, 0, 0),
 ];
 
 #[test]
