@@ -86,7 +86,7 @@ pub struct Part {
 
 pub struct Model {
     pub parts: Vec<Part>,
-    chain: LodChain,
+    pub chain: LodChain,
 }
 
 impl Model {
@@ -114,6 +114,8 @@ pub struct Kit {
     pub lit: MaterialId,
     /// The same, shining by itself.
     pub glow: MaterialId,
+    /// Any model's chain of levels, for others to take after.
+    pub shape: LodChain,
     /// Where the rotor turns on its tower.
     pub hub: Vec3,
 }
@@ -207,12 +209,15 @@ impl Kit {
             normal_map_texture: None,
             ..lit
         };
+        let shape = models.values().find(|model| model.chain.levels.len() > 1);
+        let shape = shape.ok_or("the kit has one level only")?.chain.clone();
         let hub = &kit.descriptor().ok_or("the kit is not described")?["wind"]["hub"];
         #[allow(clippy::cast_possible_truncation)]
         let hub = [0, 1, 2].map(|axis| hub[axis].as_f64().unwrap_or(0.0) as f32);
         Ok(Self {
             models,
             pictures: pictures.finish(),
+            shape,
             lit: world.add_material(&lit),
             glow: world.add_material(&glow),
             hub: Vec3::from(hub),

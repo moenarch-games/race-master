@@ -2,6 +2,8 @@
 //! the scene; the page paints the UI items over it in frame pixels.
 
 use crate::ui::Item;
+use render_engine::grading::ColorGrading;
+use render_engine::renderer::ViewSettings;
 use render_engine::{scene::Scene, world::World};
 use wasm_bindgen::prelude::*;
 
@@ -10,7 +12,6 @@ extern "C" {
     #[wasm_bindgen(catch)]
     pub async fn start(canvas: JsValue) -> Result<JsValue, JsValue>;
     pub fn pictures(pixels: &[u8], width: u32, wide: u32, high: u32);
-    pub fn grade(temperature: f32, saturation: f32, contrast: f32);
     #[wasm_bindgen(catch)]
     fn draw(
         commands: &str,
@@ -26,9 +27,9 @@ pub fn error(reason: JsValue) -> String {
     format!("WebGL 2: {}", js_sys::Error::from(reason).to_string())
 }
 
-/// The reused packing buffer of the UI items.
+/// The reused packing buffer of the UI items, and how the frames are graded.
 #[derive(Default)]
-pub struct Hud(Vec<f32>);
+pub struct Hud(Vec<f32>, pub ColorGrading);
 
 #[allow(clippy::cast_precision_loss)]
 pub fn render(
@@ -38,7 +39,12 @@ pub fn render(
     ui: &[Item],
     size: (u32, u32),
 ) -> Result<(), String> {
-    let changes = world.mirror_changes(&[]);
+    let view = ViewSettings {
+        color_grading: hud.1,
+        deband_dither: true,
+        ..ViewSettings::default()
+    };
+    let changes = world.mirror_frame(scene, &view, &[]);
     // Ten floats an item: a negative tag is a glyph's character, zero a filled rectangle, and
     // a positive one a picture's number and one.
     hud.0.clear();

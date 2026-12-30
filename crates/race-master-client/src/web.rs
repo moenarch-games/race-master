@@ -78,6 +78,21 @@ pub async fn kit() -> Result<Vec<u8>, String> {
     Ok(js_sys::Uint8Array::new(&kit.await.map_err(failed)?).to_vec())
 }
 
+/// The file of a biome, which the page fetches when a track first lies there.
+///
+/// # Errors
+///
+/// If it did not arrive.
+pub async fn biome(id: &str) -> Result<Vec<u8>, String> {
+    let failed = |error: JsValue| format!("{error:?}");
+    let window = web_sys::window().ok_or("no window")?;
+    let ask = js_sys::Reflect::get(&window, &"biome".into()).map_err(failed)?;
+    let ask: js_sys::Function = ask.into();
+    let file = ask.call1(&window, &id.into()).map_err(failed)?;
+    let file = JsFuture::from(js_sys::Promise::resolve(&file));
+    Ok(js_sys::Uint8Array::new(&file.await.map_err(failed)?).to_vec())
+}
+
 /// The first frame is on its way: the page takes its loading note away.
 pub fn ready() {
     if let Some(body) = body() {

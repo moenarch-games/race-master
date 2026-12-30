@@ -7,6 +7,7 @@ use crate::controls::{self, Controls};
 use crate::models::{ORANGE, TEAL, vec3};
 use crate::palette::{self, title};
 use crate::stage::Overlay;
+use race_master_sim::biome::Biome;
 use race_master_sim::driver::{Aim, Line, SKILLS};
 use race_master_sim::edit::{
     Draft, Edit, No, carried, closed, fitting, inserted, mirrored, swapped,
@@ -216,7 +217,9 @@ fn join(join: Join) -> &'static str {
 }
 
 impl Builder {
-    pub fn new(id: u64, name: String, track: Track) -> Self {
+    pub fn new(id: u64, name: String, mut track: Track) -> Self {
+        // Another piece of dirt must not lead to another land under the builder's hands.
+        track.biome = Some(track.lies());
         let mut this = Self {
             id,
             name,
@@ -277,6 +280,7 @@ impl Builder {
         };
         Track {
             parts: vec![part],
+            biome: Some(Biome::Sea),
             ..Track::default()
         }
     }
@@ -434,6 +438,11 @@ impl Builder {
         }
         self.prop = None;
         self.hand = Hand::Piece(piece);
+    }
+
+    /// The track lies in another land.
+    pub fn lie(&mut self, biome: Biome) {
+        self.edit(&Edit::Land(Some(biome)));
     }
 
     pub fn take_thing(&mut self, kind: u8) {

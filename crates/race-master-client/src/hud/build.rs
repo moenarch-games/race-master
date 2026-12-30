@@ -12,6 +12,7 @@ use crate::controls;
 use crate::palette::{self, Group, short};
 use crate::pictures;
 use crate::prepare::LEVEL_NAMES;
+use race_master_sim::biome::BIOMES;
 use race_master_sim::medals::{Medals, Reference};
 use race_master_sim::piece::PIECES;
 use race_master_sim::replay::clock;
@@ -226,7 +227,7 @@ impl Hud {
         if building.around {
             let tile = tile * 1.12;
             self.text(
-                "WHAT STANDS IN THE WATER",
+                "WHAT STANDS AROUND IT",
                 from + Vec2::new(0.0, 11.0 * s),
                 10.5,
                 FADED,
@@ -238,6 +239,16 @@ impl Hud {
                 let picture = (PIECES.len() + i) as u32;
                 let button = Button::Thing(i as u8);
                 self.tile(shown, (place, tile), prop.name, picture, on, button);
+            }
+            let from = from + Vec2::new(PROPS.len() as f32 * tile.x + 2.0 * gap, 0.0);
+            let label = from + Vec2::new(0.0, 11.0 * s);
+            self.text("THE LAND IT LIES IN", label, 10.5, FADED, Side::Left);
+            for (i, biome) in BIOMES.into_iter().enumerate() {
+                let place = from + Vec2::new(0.0, (20.0 + i as f32 * 34.0) * s);
+                let button = Vec2::new(150.0, 30.0) * s;
+                let on = building.builder.track().lies() == biome;
+                let press = Button::Land(biome);
+                self.push(biome.name(), place, button, on, shown.pointer, press);
             }
             return at.y;
         }

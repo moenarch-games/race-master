@@ -18,6 +18,10 @@ ghosts: the next medal's, and your own best. Every checkpoint says how far ahead
 The physics is exact: the same driving gives the same time, to the hundredth, on every machine and in
 every browser.
 
+**Three lands.** Tarmac runs over a shallow sea among green islands, dirt through a red canyon in the evening, and
+ice down a frozen fjord. Land, sky and rocks were rendered ahead of time in Blender, with all their light and
+shadow, so the game only has to draw the road and the car.
+
 There are ten tracks that begin gently and end with everything at once, and any number of others: a
 seed becomes a track, and three machine drivers have to drive it to the finish in the real simulation
 before you see it. Their runs are the bronze, silver and gold times.
@@ -40,7 +44,7 @@ key puts you on it with the car, finished or not. A link carries the whole track
 | --- | --- |
 | ![Upside down in a loop over the sea](docs/pictures/loop.jpg) | ![The finish with time, medal and splits](docs/pictures/finish.jpg) |
 
-![A generated track: dirt under a jump that comes back over it](docs/pictures/dirt.jpg)
+![A generated track in the red canyon, upside down in its loop](docs/pictures/canyon-loop.jpg)
 
 ![A whole track from above](docs/pictures/overview.jpg)
 
@@ -171,10 +175,36 @@ driver or you. A run that makes the link longer than 8,000 characters stays out,
 in the list writes everything to a file at any time; it is read again from the menu or dropped onto the
 game. Tracks of older versions keep opening. Times do not outlive a change of the physics.
 
+## The lands
+
+Every track lies in one of three lands, by what its road is made of: ice in the frozen fjord, much dirt in the red
+canyon, all others over the shallow sea. Whoever builds a track can choose another (**Around** in the palette). The land
+is looks alone: it changes no road, no time and no ghost.
+
+A land is one file of [biome-kit](https://github.com/moritzbrantner/biome-kit), pinned in `assets/biomes.pin.json`. The
+page fetches it when a track there is opened, so the first track waits for one land, not for three. If a file does not
+come, the game goes on over the plain sea and says so.
+
+| | Tracks of the tours | Its file |
+| --- | --- | --- |
+| **Shallow sea** | Low Tide, Lighthouse Road, Sandbar, Harbour Wall, Storm Surge | 3.1 MB |
+| **Red canyon** | Dune Run, First Flight | 10.4 MB |
+| **Frozen fjord** | First Frost, Cold Reach, Riptide | 10.8 MB |
+
+Until the first track can be driven the page takes 12.5 MB, 3.1 MB of it the sea; before there were lands it took
+9.1 MB.
+
+| | |
+| --- | --- |
+| ![Onto the dirt in the red canyon](docs/pictures/canyon.jpg) | ![From dirt onto ice in the frozen fjord](docs/pictures/fjord.jpg) |
+
+Skies, surfaces, rocks and plants of the lands are from [Poly Haven](https://polyhaven.com) (CC0 1.0). Their hills were
+shaped from elevation data of the U.S. Geological Survey's 3D Elevation Program (public domain).
+
 ## Running it
 
 ```sh
-scripts/fetch-kit.sh                                           # the models, once
+scripts/fetch-kit.sh && scripts/fetch-biomes.sh                # the models and the lands, once
 cargo run --release -p race-master-client                      # the game
 cargo run --release -p race-master-client -- --seed 4711 --level 4
 scripts/build-web.sh                                           # the page, in web/dist
@@ -189,6 +219,7 @@ drivers and the generator, on [physics-engine](https://github.com/moritzbrantner
 `race-master-client` shows it with [render-engine](https://github.com/moritzbrantner/render-engine).
 The models are made in Blender by scripts, as asset-tooling's
 [stunt-track kit](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/stunt-track-kit.md).
+The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s, baked in Blender too.
 [AGENTS.md](AGENTS.md) says where things are and how they are checked,
 [docs/handling.md](docs/handling.md) has the car in numbers, and
 [docs/decisions/atlas.md](docs/decisions/atlas.md) what is decided and what is open.

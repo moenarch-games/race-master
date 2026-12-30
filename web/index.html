@@ -19,6 +19,12 @@
         return new Response(tar).arrayBuffer();
       });
       window.kit.catch(() => {}); // The program tells the player.
+      // A land (biome-kit): fetched when a track first lies in it. Its pictures are packed already.
+      window.biome = async (name) => {
+        const response = await fetch(`./biomes/${name}.glb`);
+        if (!response.ok) throw new Error(`${name}: ${response.status}`);
+        return response.arrayBuffer();
+      };
     </script>
     <script type="importmap">
       {"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}

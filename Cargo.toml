@@ -15,9 +15,9 @@ physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev
 hash-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 noise-kernels = { git = "https://github.com/moritzbrantner/rust-kernels", branch = "main" }
 # The WebGL 2 fallback's JavaScript half is pinned beside it: scripts/fetch-webgl.sh.
-render-engine = { git = "https://github.com/moritzbrantner/render-engine", rev = "5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21" }
+render-engine = { git = "https://github.com/moritzbrantner/render-engine", rev = "bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7" }
 # Reads asset-tooling's kits; of the same revision as the engine.
-render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", rev = "5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21" }
+render-engine-kits = { git = "https://github.com/moritzbrantner/render-engine", rev = "bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7" }
 input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings", rev = "443cd305fe96ac28cea9a913d3cc43c36594c3d2" }
 settings-core = { git = "https://github.com/moritzbrantner/settings", rev = "873b4ffb2cd2de1650d02f17a79e6ba78a3aa355" }
 game-audio = { git = "https://github.com/moritzbrantner/game-audio", rev = "7a4955e597ff5665b5d5ce3aaafb87313ac9c59a" }

@@ -10,6 +10,7 @@
 //! track that no longer fits still opens, and its check says where. Times are another matter, they
 //! belong to [`crate::replay::RULES`].
 
+use crate::biome::{BIOMES, Biome};
 use crate::math::{Vector, between};
 use crate::piece::{CELL, Frame, Join, LEVEL, PIECES, Piece, Role};
 use crate::surface::Surface;
@@ -309,6 +310,8 @@ pub struct Track {
     pub parts: Vec<Placed>,
     /// What stands around it. It changes nothing about how it is driven.
     pub scenery: Vec<Prop>,
+    /// The land somebody chose for it; without, [`Track::lies`] says where it belongs.
+    pub biome: Option<Biome>,
 }
 
 /// Why a text is not taken as a track.
@@ -706,7 +709,8 @@ impl Track {
     }
 
     /// The track in a few letters and digits, to be stored and shared: a section for the road, and
-    /// if something stands around it, one for that, after a dot. Each begins with its name.
+    /// if something stands around it, one for that, after a dot, and one for the land that was chosen
+    /// for it. Each begins with its name.
     #[must_use]
     pub fn to_text(&self) -> String {
         let mut text = road_text(&self.parts);
@@ -720,6 +724,11 @@ impl Track {
             text.push('.');
             text.push_str(SCENERY);
             letters(&sealed(bytes), &mut text);
+        }
+        if let Some(biome) = self.biome {
+            text.push('.');
+            text.push_str(BIOME);
+            letters(&sealed(vec![biome.number()]), &mut text);
         }
         text
     }
@@ -752,6 +761,8 @@ impl Track {
                 track.parts = read_road(bytes_of(road)?)?;
             } else if let Some(scenery) = section.strip_prefix(SCENERY) {
                 track.scenery = read_scenery(&bytes_of(scenery)?)?;
+            } else if let Some(biome) = section.strip_prefix(BIOME) {
+                track.biome = Some(read_biome(&bytes_of(biome)?)?);
             } else {
                 return Err(Unread::Newer);
             }
@@ -763,6 +774,7 @@ impl Track {
 /// The names of the sections. A section that has to be read otherwise gets another name.
 const ROAD: &str = "t1";
 const SCENERY: &str = "s1";
+const BIOME: &str = "b1";
 /// Without i, l, o and u, which are misread.
 const LETTERS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 /// Where the road's text begins if it does not say so.
@@ -922,6 +934,16 @@ fn read_road(bytes: Vec<u8>) -> Result<Vec<Placed>, Unread> {
     Ok(parts)
 }
 
+fn read_biome(bytes: &[u8]) -> Result<Biome, Unread> {
+    let [number] = bytes else {
+        return Err(Unread::Damaged);
+    };
+    BIOMES
+        .get(usize::from(*number))
+        .copied()
+        .ok_or(Unread::Newer)
+}
+
 fn read_scenery(bytes: &[u8]) -> Result<Vec<Prop>, Unread> {
     let (rows, rest) = bytes.as_chunks::<6>();
     if !rest.is_empty() {
@@ -1069,6 +1091,14 @@ mod tests {
             Ok(furnished.clone())
         );
         assert_eq!(furnished.fingerprint(), track.fingerprint());
+        // So is the land somebody chose for it.
+        for biome in BIOMES {
+            let mut lies = furnished.clone();
+            lies.biome = Some(biome);
+            assert_eq!(Track::from_text(&lies.to_text()), Ok(lies.clone()));
+            assert_eq!(lies.fingerprint(), track.fingerprint());
+            assert_eq!(lies.lies(), biome);
+        }
         // So are ice, rails on it, and where a pad lies; and they make it another road.
         let mut icy = track.clone();
         icy.parts[2].surface = Surface::Ice;
@@ -1102,6 +1132,9 @@ mod tests {
         assert_eq!(Track::from_text(&long), Err(Unread::TooLarge));
         assert_eq!(Track::from_text("hello"), Err(Unread::NotATrack));
         assert_eq!(Track::from_text("t2abcdefgh"), Err(Unread::Newer));
+        let mut text = format!("{}.{BIOME}", sample().to_text());
+        letters(&sealed(vec![BIOMES.len() as u8]), &mut text);
+        assert_eq!(Track::from_text(&text), Err(Unread::Newer));
         let more = format!("{}.w1abc", sample().to_text());
         assert_eq!(Track::from_text(&more), Err(Unread::Newer));
     }
