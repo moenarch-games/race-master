@@ -148,7 +148,7 @@ are listed as open.
   at sea and does not move by itself. The choice travels in the link, times do not belong to it, and tracks
   of older versions follow the rule above. *Recommended:* keep.
 - **How much may a land cost to load?** Now: a land is fetched when a track first lies in it, not before; the
-  numbers are in the [README](../../README.md#the-lands). *Recommended:* up to 10 MB a land; beyond that
+  numbers are in the [README](../../README.md#the-lands). *Recommended:* about 10 MB a land; beyond that
   the pictures get sharper only where nobody looks at 300 km/h.
 - **What hour is it?** Now: one hour for each land, because its light is baked. *Recommended:* keep; another
   hour is another bake of the same land, for a tour of its own if one is wanted.
