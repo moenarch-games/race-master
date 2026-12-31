@@ -33,7 +33,7 @@ cargo build -p race-master-client --lib --target wasm32-unknown-unknown --releas
 rm -rf web/dist
 "$bindgen" "${flags[@]}" --target web --no-typescript --out-dir web/dist \
   target/wasm32-unknown-unknown/release/race_master_client.wasm
-cp web/index.html web/exchange.js web/dist/
+cp web/index.html web/exchange.js web/icon.svg web/dist/
 scripts/fetch-webgl.sh
 
 # The game owns split.ts. The pinned browser client owns pairing, controllers and the split views.
