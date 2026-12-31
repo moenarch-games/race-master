@@ -229,7 +229,7 @@ try {
   await until("the list", (s) => s.buttons["Own(1)"]);
   await picture("list");
 
-  // A short track is driven by hand, with a pause on the way, and its run sent as a challenge.
+  // A short track is driven by hand, held at the start by the brake while the clock runs, and its run sent as a challenge.
   await page.goto("about:blank");
   await page.goto(`${base}&build=new`);
   await until("the editor", (s) => s.mode === "build" && s.building.pieces === 1);
@@ -237,19 +237,18 @@ try {
   await lay("finish", 3);
   await page.keyboard.press("KeyB", { delay: 20 });
   await until("driving the short track", (s) => s.mode === "drive" && s.length > 60);
+  // One frame of a slow machine holds the whole drive: a pause on the way could begin and end between two pictures.
+  await page.keyboard.down("ArrowDown");
   await page.keyboard.down("ArrowUp");
-  await until("moving", (s) => s.started && s.speed > 8);
-  await page.keyboard.up("ArrowUp");
-  const paused = await state();
-  await until("a pause", (s) => s.finished || s.ticks > paused.ticks + 150);
-  await page.keyboard.down("ArrowUp");
+  await until("the clock under the brake", (s) => s.ticks > 150);
+  await page.keyboard.up("ArrowDown");
   const slow = await until("the slow finish", (s) => s.finished);
   await page.keyboard.up("ArrowUp");
   await press("Challenge");
   const challenge = (await until("the challenge", (s) => s.link?.includes("beat=1"))).link;
   console.log(`a challenge of ${challenge.length} characters, ${slow.finished} to beat`);
 
-  // Whoever opens it has the run beside them, and beats it without the pause.
+  // Whoever opens it has the run beside them, and beats it without the brake.
   await page.goto("about:blank");
   await page.goto(`${base}${new URL(challenge).hash}`);
   await until("the challenger", (s) => s.preparing === null && s.ghosts?.[0]?.[0] === "The challenger");
