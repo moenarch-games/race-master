@@ -589,10 +589,24 @@ impl Game {
             let Some(way) = &mut self.way else {
                 return false;
             };
-            // Half a frame's time: where frames are slow, one piece a frame would take minutes.
-            let time = Duration::from_secs_f32((self.frame * 0.5).clamp(0.004, 0.5));
-            land = match way.step(&mut gpu.world, self.stage.shape(), time) {
-                Ok(None) => return false,
+            // Half a frame's time. Where frames are slow, waiting for them is what takes long: there
+            // the picture stands still until the land is here.
+            let time = if self.frame < 0.1 {
+                Duration::from_secs_f32((self.frame * 0.5).max(0.004))
+            } else {
+                Duration::from_secs(4)
+            };
+            let until = Instant::now() + time;
+            let step = loop {
+                let step = way.step(&mut gpu.world, self.stage.shape());
+                if !matches!(step, Ok(None)) {
+                    break step;
+                }
+                if way.waits() || Instant::now() >= until {
+                    return false;
+                }
+            };
+            land = match step {
                 Ok(land) => land,
                 Err(why) => {
                     crate::log(&format!("{}: {why}", to.name()));

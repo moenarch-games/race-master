@@ -28,7 +28,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use web_time::{Duration, Instant};
 
 /// What the live things stand in.
 #[derive(Clone)]
@@ -178,19 +177,24 @@ impl Way {
         }
     }
 
-    /// Goes on for one step, or for so long where the steps are small; the land at the end of it. `shape` is as [`Opening::work`] has it.
+    /// Whether it cannot go on before a file arrives.
+    pub fn waits(&self) -> bool {
+        let on = match &self.land {
+            None if self.opening.is_none() => Some(&self.arriving),
+            Some(_) if self.quarry.is_none() => self.kits.last(),
+            _ => None,
+        };
+        on.is_some_and(|file| file.borrow().is_none())
+    }
+
+    /// Goes on for one step; the land at the end of it. `shape` is as [`Opening::work`] has it.
     ///
     /// # Errors
     ///
     /// If the file does not come, or is not one of the kit's.
-    pub fn step(
-        &mut self,
-        world: &mut World,
-        shape: &LodChain,
-        time: Duration,
-    ) -> Result<Option<Land>, String> {
+    pub fn step(&mut self, world: &mut World, shape: &LodChain) -> Result<Option<Land>, String> {
         if self.land.is_some() {
-            return self.furnish(world, time);
+            return self.furnish(world);
         }
         if let Some(opening) = &mut self.opening {
             self.land = opening.work(world, shape)?;
@@ -205,22 +209,16 @@ impl Way {
         Ok(None)
     }
 
-    /// Brings the game's own kits into the land that is there, for so long.
-    fn furnish(&mut self, world: &mut World, time: Duration) -> Result<Option<Land>, String> {
+    /// Brings the game's own kits into the land that is there, a piece at a time.
+    fn furnish(&mut self, world: &mut World) -> Result<Option<Land>, String> {
         let Some(quarry) = &mut self.quarry else {
             if let Some(file) = self.kits.last().and_then(|kit| kit.take()) {
                 self.quarry = Some(Quarry::new(&file?)?);
             }
             return Ok(None);
         };
-        let until = Instant::now() + time;
-        let rocks = loop {
-            if let Some(rocks) = quarry.work(world)? {
-                break rocks;
-            }
-            if Instant::now() >= until {
-                return Ok(None);
-            }
+        let Some(rocks) = quarry.work(world)? else {
+            return Ok(None);
         };
         if let Some(land) = &mut self.land {
             if self.kits.len() == 2 {
