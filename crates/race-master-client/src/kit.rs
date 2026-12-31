@@ -1,5 +1,5 @@
-//! The models, by the names asset-tooling's stunt-track kit gives them, each with the coarser
-//! levels it is drawn with from afar. `scripts/fetch-kit.sh` fetches the kit.
+//! The models, by the names the stunt-track kit gives them (`kits/stunt-track-kit.md`), each with
+//! the coarser levels it is drawn with from afar. `scripts/pack-kits.sh` packs the kit.
 
 use crate::bent::{self, bent};
 use crate::land::levels;
@@ -381,7 +381,8 @@ fn nodes(kit: &Files<Tar>, key: &str, variant: &str) -> Result<Vec<String>, Stri
         .ok_or_else(|| format!("{path} has a node without a name"))
 }
 
-/// The files of a tar archive as asset-tooling packs them (ustar: regular files, short names).
+/// The files of a tar archive as `scripts/pack-kits.sh` packs them (ustar: regular files, short
+/// names).
 pub fn unpack(tar: &[u8]) -> Result<Tar, String> {
     const BLOCK: usize = 512;
     let text = |field: &[u8]| {
@@ -412,7 +413,7 @@ pub fn unpack(tar: &[u8]) -> Result<Tar, String> {
     Ok(files)
 }
 
-/// The kit's archive: beside the program, or where the script puts it.
+/// The kit's archive: beside the program, or where `scripts/pack-kits.sh` puts it.
 ///
 /// # Errors
 ///
@@ -421,16 +422,16 @@ pub fn unpack(tar: &[u8]) -> Result<Tar, String> {
 pub fn read() -> Result<Vec<u8>, String> {
     const FETCHED: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../target/stunt-track.kit.tar"
+        "/../../target/stunt-track-kit.kit.tar"
     );
     let beside = std::env::current_exe()
         .ok()
-        .map(|program| program.with_file_name("stunt-track.kit.tar"));
+        .map(|program| program.with_file_name("stunt-track-kit.kit.tar"));
     beside
         .into_iter()
         .chain([FETCHED.into()])
         .find_map(|path| std::fs::read(path).ok())
-        .ok_or_else(|| "the models are missing: run scripts/fetch-kit.sh".to_owned())
+        .ok_or_else(|| "the models are missing: run scripts/pack-kits.sh".to_owned())
 }
 
 #[cfg(test)]
