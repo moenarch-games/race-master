@@ -16,3 +16,5 @@ ASSET_TOOLING_BLENDER=<blender> bun kits/rocks.ts sea                  # shapes,
 ASSET_TOOLING_BLENDER=<blender> bun kits/rocks.ts sea --textures half  # a quick look, stays in target/kits
 ASSET_TOOLING_BLENDER=<blender> bun kits/trackside.ts
 ```
+
+On WebGL 2 every new kind of surface is a shader program more, which takes seconds to build where there is no graphics card. The kits therefore share the kind that the track has: closed, with three pictures and colours at the corners (`crates/race-master-client/src/rocks.rs`). What a change costs there says `coding-tooling performance page web/dist --against <main's web/dist>`.

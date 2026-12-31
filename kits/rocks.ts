@@ -17,7 +17,7 @@ await runGameKit({
   repository: path.resolve(import.meta.dirname, ".."), name, budget: { materials: 1, textureMemoryMB: 12, downloadMB: 6, maxTriangles: 6000, maxDrawCalls: 1 },
   build: levels({
     name, prefix: "rock", file: "rocks.glb", recipes: { script: "rocks.py", formations: "formations.py", skins: "formation_skins.py" },
-    options: { land, texture: 2048, voxel: 0.2, samples: 24 }, pieces: "rocks", sizes: [0.34, 0.10, 0],
+    options: { land, texture: 2048, voxel: 0.2, samples: 24 }, pieces: "rocks", sizes: [0.5, 0.17, 0],
     says: ({ sheetMetres }) => ({ land, sheetMetres, origin: "in the middle, on the ground or the sea; a rock goes on under it" }),
     provenance: "original: shaped and coloured by the recipes from seeds",
   }),

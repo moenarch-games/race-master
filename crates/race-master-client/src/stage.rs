@@ -711,15 +711,16 @@ impl Stage {
 
     /// The rocks and plants of a land.
     fn stones(put: &[Put]) -> impl Iterator<Item = Thing> {
-        put.iter().map(|put| Thing {
-            model: Rc::clone(&put.stone.model),
-            part: 0,
-            base: instance(
-                put.stone.model.parts[0].meshes[0],
-                put.stone.material,
-                afloat(put.at, put.turn, put.scale),
-            ),
-            of: Of::Nobody,
+        put.iter().map(|put| {
+            let place = afloat(put.at, put.turn, put.scale);
+            let mesh = put.stone.model.parts[0].meshes[0];
+            let base = instance(mesh, put.stone.material, place);
+            Thing {
+                model: Rc::clone(&put.stone.model),
+                part: 0,
+                base: if put.casts { base } else { unshadowed(base) },
+                of: Of::Nobody,
+            }
         })
     }
 

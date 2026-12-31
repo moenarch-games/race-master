@@ -18,6 +18,8 @@ pub struct Put<'a> {
     pub at: Vec2,
     pub turn: f32,
     pub scale: f32,
+    /// Whether it stands so near to the road that somebody sees its shadow.
+    pub casts: bool,
 }
 
 /// Which cells near the road are taken, and where the track lies.
@@ -98,6 +100,13 @@ impl Room {
         })
     }
 
+    /// How far it is to the middle of the road, or to that of the land without one.
+    fn off(&self, at: Vec2) -> f32 {
+        let far = self.road.iter().map(|road| road.distance_squared(at));
+        far.reduce(f32::min)
+            .map_or(self.middle.distance(at), f32::sqrt)
+    }
+
     /// Whether nothing was put so near. The road does not count.
     pub fn empty(&self, at: Vec2, radius: f32) -> bool {
         let far = |(there, wide): &(Vec2, f32)| there.distance(at) > radius + wide;
@@ -123,6 +132,8 @@ impl Room {
     }
 }
 
+/// Up to this far from the road a rock casts a shadow, for each metre of its height (metres).
+const SHADOWS: f32 = 9.0;
 /// A rock this high is seen from afar, and one this high still hides what is behind it.
 const LANDMARK: f32 = 23.0;
 const GREAT: f32 = 11.0;
@@ -182,9 +193,11 @@ impl<'a> Hand<'a, '_> {
         if !fits {
             return None;
         }
+        let casts = self.room.off(at) < 40.0 + SHADOWS * stone.high * scale;
         self.put.push(Put {
             stone,
             at,
+            casts,
             turn: if stone.turns { turn } else { 0.0 },
             scale,
         });
@@ -198,6 +211,8 @@ impl<'a> Hand<'a, '_> {
 
     /// A great rock with what fell off it and what grows in its shade.
     fn outcrop(&mut self, sorts: &Sorts<'a>, of: &[&'a Stone], at: Vec2, grown: f32) -> bool {
+        // Far out nobody sees small things.
+        let far = self.room.off(at) > 260.0;
         let Some(radius) = self.put(of, at, grown, CLEAR) else {
             return false;
         };
@@ -211,7 +226,7 @@ impl<'a> Hand<'a, '_> {
                 self.put(&sorts.great, to, grown * 0.55, CLEAR);
             }
         }
-        for _ in 0..5 {
+        for _ in 0..if far { 1 } else { 5 } {
             let to = self.about(at, radius * 0.8, radius * 1.7);
             self.put(&sorts.small, to, 0.75, NEAR);
         }

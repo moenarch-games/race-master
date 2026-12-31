@@ -92,6 +92,14 @@ class Shape:
         coat = CLOTHES[d.integers(len(CLOTHES))]
         skin, hair = SKIN[d.integers(len(SKIN))], HAIR[d.integers(len(HAIR))]
         size = d.uniform(0.92, 1.08)
+        if self.level == 1:
+            # A coat and a head, without the sides that nobody sees from the road.
+            turn = Matrix.Translation(at) @ Matrix.Scale(size, 4)
+            low = 0.0 if sits else 0.82
+            self.box((-0.21, -0.13, low if sits else 0.0), (0.21, 0.13, low + 0.58), coat, turn, "zY")
+            self.box((-0.11, -0.12, low + 0.58), (0.11, 0.10, low + 0.86), skin, turn, "zYZ")
+            self.face([turn @ Vector(c) for c in ((-0.115, -0.13, low + 0.76), (0.115, -0.13, low + 0.76), (0.115, 0.10, low + 0.88), (-0.115, 0.10, low + 0.88))], hair)
+            return
         turn = Matrix.Translation(at) @ Matrix.Rotation(facing + d.uniform(-0.35, 0.35), 4, "Z") @ Matrix.Scale(size, 4)
         low = 0.0 if sits else 0.82
         if not sits:

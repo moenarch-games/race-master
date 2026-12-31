@@ -4,8 +4,8 @@
 
 use crate::kit::{Model, Part, Tar, picture, unpack};
 use crate::land::{Arriving, Stone};
-use render_engine::glam::Vec2;
-use render_engine::material::DetailNormal;
+use render_engine::glam::{Vec2, Vec4};
+use render_engine::material::{DetailNormal, Sampler, TextureData};
 use render_engine::wgpu::TextureFormat;
 use render_engine::world::{CoarserLevel, MaterialId, MeshId, TextureId, World};
 use render_engine_kits::texture::Encoding;
@@ -94,7 +94,8 @@ impl Quarry {
                     .kit
                     .descriptor()
                     .and_then(|all| all["sheetMetres"].as_f64());
-                if let Some(sheet) = sheet {
+                // On WebGL 2 that would be a shader program more, and those take seconds to build.
+                if let Some(sheet) = sheet.filter(|_| !world.is_mirrored()) {
                     let grain = include_bytes!("../assets/surfaces/stone.jpg");
                     let grain = picture(grain, TextureFormat::Rgba8Unorm, 4);
                     let grain = world.add_texture(&grain);
@@ -108,6 +109,41 @@ impl Quarry {
                         ..DetailNormal::new(grain, sheet / GRAIN)
                     });
                 }
+                // One kind of surface with the track's kit, so that both share their programs: closed,
+                // with three pictures and colours at the corners.
+                coat.double_sided = false;
+                let rough = (coat.perceptual_roughness * 255.0) as u8;
+                let mut plain = |picture: &mut Option<TextureId>, texel, format| {
+                    let new = picture.is_none();
+                    picture.get_or_insert_with(|| {
+                        world.add_texture(&TextureData {
+                            width: 1,
+                            height: 1,
+                            format,
+                            levels: vec![Vec::from(texel)],
+                            sampler: Sampler::default(),
+                        })
+                    });
+                    new
+                };
+                plain(
+                    &mut coat.base_color_texture,
+                    [255u8; 4],
+                    TextureFormat::Rgba8UnormSrgb,
+                );
+                plain(
+                    &mut coat.normal_map_texture,
+                    [128, 128, 255, 255],
+                    TextureFormat::Rgba8Unorm,
+                );
+                let packed = [255, rough, 0, 255];
+                if plain(
+                    &mut coat.metallic_roughness_texture,
+                    packed,
+                    TextureFormat::Rgba8Unorm,
+                ) {
+                    coat.perceptual_roughness = 1.0;
+                }
                 let pictures = [
                     coat.base_color_texture,
                     coat.normal_map_texture,
@@ -116,7 +152,14 @@ impl Quarry {
                 self.made.textures.extend(pictures.into_iter().flatten());
                 self.made.materials.push(world.add_material(&coat));
             }
-            meshes.push(world.add_mesh(&part.mesh));
+            let mut mesh = part.mesh.clone();
+            let corners = mesh.positions.len();
+            mesh.colors.resize(corners, Vec4::ONE);
+            if mesh.uvs.is_empty() {
+                mesh.uvs = vec![Vec2::ZERO; corners];
+                mesh.tangents = vec![Vec4::new(1.0, 0.0, 0.0, 1.0); corners];
+            }
+            meshes.push(world.add_mesh(&mesh));
         }
         // The sea mirrors everything a level coarser.
         for level in meshes.windows(2) {
