@@ -4,6 +4,7 @@
 use crate::pictures::Sheet;
 use crate::ui::{Atlas, Item};
 use render_engine::grading::ColorGrading;
+use render_engine::material::WaterReflections;
 use render_engine::renderer::{
     AmbientOcclusion, AmbientOcclusionDepth, AmbientOcclusionQuality, Msaa, Renderer, Viewport,
     Warmup,
@@ -106,6 +107,12 @@ impl Device {
         if let Err(error) = viewport.set_ambient_occlusion(&renderer, Some(AMBIENT_OCCLUSION)) {
             crate::log(&format!("no ambient occlusion: {error}"));
         }
+        // The road, its columns and the rocks stand mirrored in the sea.
+        let mirrored = WaterReflections {
+            max_planes: 1,
+            ..WaterReflections::default()
+        };
+        viewport.set_water_reflections(&renderer, Some(mirrored));
         viewport.set_deband_dither(true);
         let ui = Atlas::new(&mut world);
         let this = Self {

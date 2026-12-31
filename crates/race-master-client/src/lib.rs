@@ -18,6 +18,7 @@ mod gpu;
 mod hud;
 mod kit;
 mod land;
+mod marks;
 mod models;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
@@ -25,6 +26,7 @@ mod palette;
 mod pictures;
 mod prepare;
 mod records;
+mod sea;
 mod settings;
 mod shape;
 mod share;
@@ -32,7 +34,6 @@ mod shelf;
 mod stage;
 mod store;
 mod telling;
-mod texture;
 mod tours;
 mod ui;
 #[cfg(target_arch = "wasm32")]

@@ -82,7 +82,7 @@ are listed as open.
 - **Which surfaces?** Now: tarmac, dirt and ice. Ice has the grip of neither and rolls as freely as tarmac, so
   that one brakes and turns in before it; wherever a piece exists in dirt it exists in ice, and never in loops
   or walls. The generator lays it from the third level on, a piece or two at a time, where one would brake or
-  has to turn. It looks like the tarmac in a light blue until the kit has a road for it. *Recommended:* keep
+  has to turn. *Recommended:* keep
   the three, and drive an ice bend by hand before its grip is called right; no surface that only slows down.
 - **What does a pad ask for?** Now: it pushes only a car that has both wheels of an axle on it and goes and
   points along the road to within 8°; any other gets nothing and is told why. It can lie at the left or right

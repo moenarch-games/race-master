@@ -89,7 +89,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         perform(&mut gpu, &mut game, script, shots)?;
     }
     let frames = args.frames.unwrap_or(1).max(1);
-    let mut drawn = (0, Duration::ZERO);
+    let mut drawn = (0_u128, Duration::ZERO);
     for frame in 1..=frames {
         // A hair over a tick, so that every frame plays exactly one. Only pictures are drawn, and
         // the camera follows without them: a software GPU takes long for a frame.
@@ -118,9 +118,9 @@ pub fn run(args: &Args) -> Result<(), String> {
         drawn = (drawn.0 + 1, drawn.1 + begin.elapsed());
     }
     println!(
-        "{} pictures, {} ms each\n{}",
+        "{} pictures, {} µs each\n{}",
         drawn.0,
-        drawn.1.as_millis() / drawn.0.max(1),
+        drawn.1.as_micros() / drawn.0.max(1),
         game.state(gpu.renderer())
     );
     Ok(())
