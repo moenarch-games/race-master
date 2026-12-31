@@ -10,9 +10,9 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 - `web/` is the page and `web/webgl.js` the WebGL 2 fallback on render-engine's mirror. Its JavaScript archive is pinned in `scripts/fetch-webgl.sh` and has to match the render-engine commit in `Cargo.toml`.
 - Reusable physics, rendering, audio, input and settings belong in their own repositories, pinned by commit in `Cargo.toml`. Report what they lack there; keep a workaround here small and name its issue.
 - `docs/decisions/atlas.md` separates the owner's decisions from open questions. Do not record your own choice as decided.
-- The models are asset-tooling's release `stunt-track-kit`; `scripts/fetch-kit.sh` gets the build that `assets/stunt-track-kit.pin.json` names. Every build stays as it is under its own number; Renovate raises the pin (`renovate.json`) and CI judges it. The shape of a piece is made there (`adapters/blender/track_pieces.py` writes `pieces.json`), so a changed piece needs the kit published first, then the raised pin and the new `pieces.json` in one pull request here; a test compares them.
-- Rocks and what stands beside a track are the game's own kits: recipes in `kits/`, the finished models in
-  `assets/kits/` ([kits/README.md](kits/README.md)); `scripts/pack-kits.sh` packs them for the game. Rocks grow from
+- The track, the cars and the gates are the game's own kit `stunt-track-kit`: `kits/stunt-track-kit.ts` builds it from the recipes in `kits/recipes/` into `assets/kits/stunt-track-kit`, which is committed ([kits/stunt-track-kit.md](kits/stunt-track-kit.md)). The shape of a piece is made there (`python3 kits/recipes/track_pieces.py` prints `pieces.json`), so a changed piece comes with the rebuilt kit and the new `pieces.json` in one pull request; a test compares them. CI does not build kits.
+- Rocks and what stands beside a track are the game's own kits too: recipes in `kits/`, the finished models in
+  `assets/kits/` ([kits/README.md](kits/README.md)); `scripts/pack-kits.sh` packs all of them for the game. Rocks grow from
   seeds: shape a new one by numbers in `kits/recipes/rocks.py`, never by hand. Neither touches a car or changes a time.
 - Pieces the kit has no model of are shaped here: `scripts/gen-pieces.py` writes `own-pieces.json` by the kit's rules,
   and the client lays the kit's `climb` along their frames (`bent`). They have the numbers behind the kit's
@@ -23,8 +23,9 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
 - The sea is render-engine's water over a bed that `sea` shapes: how deep it is makes the shallows, the foam and
   the deep, so whatever sand gathers about needs a `Shore`. `scripts/gen-surfaces.py` makes the pictures of the
   bed and of the road of ice, and the cloud that dust and smoke are made of.
-- The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s release that `assets/biomes.pin.json` names;
-  `scripts/fetch-biomes.sh` gets them. A land is one glTF: `land::Way` reads it, a picture a frame. Its light is
+- The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s release that `assets/kits/biome-kit.pin.json` names;
+  `scripts/fetch-kits.sh` gets them into `target/kits/biome-kit` (the script is asset-tooling's `consumers/fetch-kits.sh`,
+  copied as it is: change it there). Renovate raises the pin (`renovate.json`) and CI judges it. A land is one glTF: `land::Way` reads it, a picture a frame. Its light is
   in its pictures (unlit), its sun and environment light everything live, and its plants are never turned. The rocks it brings are
   left out: the game has its own. A
   changed look is baked and released there first. `scripts/lands/*.png` are what CI's page check compares each

@@ -139,16 +139,16 @@ fn ask(biome: Biome) -> Arriving {
     arriving
 }
 
-/// Reads a biome's file beside the program, or where `scripts/fetch-biomes.sh` puts it.
+/// Reads a biome's file beside the program, or where `scripts/fetch-kits.sh` puts it.
 #[cfg(not(target_arch = "wasm32"))]
 fn ask(biome: Biome) -> Arriving {
-    const FETCHED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/biomes");
+    const FETCHED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/kits/biome-kit");
     let name = format!("{}.glb", biome.id());
     let beside = std::env::current_exe().ok();
     let beside = beside.map(|program| program.with_file_name("biomes").join(&name));
     let mut places = beside.into_iter().chain([Path::new(FETCHED).join(&name)]);
     let file = places.find_map(|path| std::fs::read(path).ok());
-    let file = file.ok_or_else(|| "run scripts/fetch-biomes.sh".to_owned());
+    let file = file.ok_or_else(|| "run scripts/fetch-kits.sh".to_owned());
     Rc::new(RefCell::new(Some(file)))
 }
 

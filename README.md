@@ -195,7 +195,7 @@ Every track lies in one of three lands, by what its road is made of: ice in the 
 canyon, all others over the shallow sea. Whoever builds a track can choose another (**Around** in the palette). The land
 is looks alone: it changes no road, no time and no ghost.
 
-A land is one file of [biome-kit](https://github.com/moritzbrantner/biome-kit), pinned in `assets/biomes.pin.json`. The
+A land is one file of [biome-kit](https://github.com/moritzbrantner/biome-kit), pinned in `assets/kits/biome-kit.pin.json`. The
 page fetches it when a track there is opened, so the first track waits for one land, not for three. If a file does not
 come, the game goes on over the plain sea and says so.
 
@@ -219,7 +219,7 @@ shaped from elevation data of the U.S. Geological Survey's 3D Elevation Program 
 ## Running it
 
 ```sh
-scripts/fetch-kit.sh && scripts/fetch-biomes.sh && scripts/pack-kits.sh   # the models and the lands, once
+scripts/fetch-kits.sh && scripts/pack-kits.sh                  # the lands and the models, once
 cargo run --release -p race-master-client                      # the game
 cargo run --release -p race-master-client -- --seed 4711 --level 4
 scripts/build-web.sh                                           # the page, in web/dist
@@ -232,9 +232,9 @@ On Linux the build needs `libasound2-dev`. Without a GPU, set `WGPU_FORCE_FALLBA
 `race-master-sim` is the game without pictures: tracks as plain data, the car, the run, the machine
 drivers and the generator, on [physics-engine](https://github.com/moritzbrantner/physics-engine).
 `race-master-client` shows it with [render-engine](https://github.com/moritzbrantner/render-engine).
-The models are made in Blender by scripts, as asset-tooling's
-[stunt-track kit](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/stunt-track-kit.md). The rocks
-and what stands beside a track are the game's own, grown from numbers and seeds: [kits](kits/README.md).
+The models are made in Blender by scripts and are the game's own [kits](kits/README.md): the track, the cars
+and the gates as the [stunt-track kit](kits/stunt-track-kit.md), the rocks and what stands beside a track grown
+from numbers and seeds.
 The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s, baked in Blender too.
 [AGENTS.md](AGENTS.md) says where things are and how they are checked,
 [docs/handling.md](docs/handling.md) has the car in numbers, and

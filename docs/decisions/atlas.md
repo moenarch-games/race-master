@@ -32,6 +32,11 @@ what is recommended; nothing below "Open" is decided.
   generated assets for race-master". It lifts "mechanics first" for this. What was made of it: rocks grown from
   seeds in all three lands, gorges and landmarks along the way, and stands, flags, boards and balloons beside the
   track. Which things, how many and where are choices of the makers, not the owner's.
+- **A game's models live in the game.** 2026-12-30, for all the owner's games (asset-tooling's Decision 9.1.3): "I
+  think we shouldn't commit models to asset-tooling anymore, because it will bloat the repo. We should let the
+  models be in household or create special kits and push them to moenarch-games, if we are dealing with shared
+  assets." Only Race Master uses the stunt-track kit, so its recipes are in `kits/` here and its finished models in
+  `assets/kits/` (#24). asset-tooling stays the tool that builds them.
 
 What follows from the direction (short tracks from pieces, instant restarts, one fast arcade car,
 medals, ghosts, exact times) is an interpretation. The parts of it that could well have gone otherwise
@@ -165,7 +170,7 @@ are listed as open.
 
 - **Are the models as the owner wants them?** Now: the kit as built, reviewed by its maker only: a
   bodied open-wheeler in five skins, orange and white rails, sandstone rocks
-  ([review pictures](https://github.com/moritzbrantner/asset-tooling/tree/main/review/stunt-track-kit)).
+  (its [review views](../../kits/stunt-track-kit.md#review) render them).
   *Recommended:* the owner looks at the car and one bend and says what to change; both are one recipe.
 - **A fourth land?** Now: none; the three are decided above. *Recommended:* a fourth (a wood in autumn, a city
   at night) once the owner has driven one track in each and says what is missing. The land of the three is
@@ -228,10 +233,10 @@ Not the owner's decisions; written down so that they can be questioned.
   ([physics-engine#660](https://github.com/moritzbrantner/physics-engine/issues/660)), and a wheel that
   rolls over triangles feels each edge at 300 km/h. A ray that stands on the road's smooth curve feels
   none. The body still is a rigid body in the engine.
-- **The models live in asset-tooling**, like the sister games' kits, as the release `stunt-track-kit`. The
-  owner asked for Blender, not for that place. Each piece is described once, there: the drawn road, the
-  joins and what the wheels stand on all come from the same frames, and a test compares them with the
-  simulation's `pieces.json`.
+- **Each piece is described once**, in `kits/recipes/track_pieces.py`: the drawn road, the joins and what
+  the wheels stand on all come from the same frames, and a test compares the built kit with the
+  simulation's `pieces.json`. The kit began in asset-tooling, like the sister games' kits then, and came
+  here with the decision above.
 - **New pieces are shaped in the game first.** The kit has no model of them; the client lays the kit's own slope
   along their frames, so they have its tarmac, rails and girders. Their shapes are data beside the kit's
   (`own-pieces.json`) and not part of what stored runs name, so no time was lost by them. What the kit should make

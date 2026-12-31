@@ -3,7 +3,7 @@
 crates/race-master-sim/src/own-pieces.json. Their numbers follow the kit's in every stored track, so a new one goes to the
 end and none is ever taken out.
 
-The rules are those of asset-tooling's adapters/blender/track_pieces.py, whose helpers these are: a road swept along
+The rules are those of kits/recipes/track_pieces.py, whose helpers these are: a road swept along
 frames (place, ahead, up, half width) in the piece's own space, metres, +X right, +Y up, -Z ahead, on cells of 32 m and
 levels of 4 m. When the kit gets one of them, its recipe goes there and this file shrinks.
 

@@ -1,0 +1,28 @@
+{
+  "recipe": {
+    "script": "kits/recipes/stunt_track_kit.py",
+    "sha256": "9efedcea60115509461c379886fa600faf06c9c9a7ca50369a7e5e36ac3356e7",
+    "blenderVersion": "5.3.0",
+    "atlas": {
+      "script": "kits/recipes/stunt_track_atlas.py",
+      "sha256": "3c214b9ba265e46d2fe06a98f31695e56bdcaebd38834aea8c16fd851e61c602"
+    },
+    "pieces": {
+      "script": "kits/recipes/track_pieces.py",
+      "sha256": "aaa8aa058a62a0c58ef89bcd582d8da34a9bd4dce755bc94e86a77feab45e091"
+    },
+    "common": {
+      "script": "asset-tooling/adapters/blender/kit_common.py",
+      "sha256": "073bff957d67bc536a9225d12b30d0ec3b54d30bab00c41d9a8ed5bb6035292a"
+    }
+  },
+  "release": "stunt-track-kit",
+  "descriptor": {
+    "schemaVersion": 1,
+    "kind": "stunt-track-kit-descriptor",
+    "mediaType": "application/json",
+    "sha256": "62427b0ca2c9808e35d23a9db6634ac31d13dcd3458d2615376f363e18dfd011",
+    "byteLength": 366161,
+    "metadata": {}
+  }
+}

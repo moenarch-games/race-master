@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the page into web/dist: the client for wasm32, bound by the wasm-bindgen CLI that matches
 # Cargo.lock (installed into a cache if the global one is another version), the WebGL 2 fallback
-# (scripts/fetch-webgl.sh), the HUD's font, the models (scripts/fetch-kit.sh) and the lands
-# (scripts/fetch-biomes.sh).
+# (scripts/fetch-webgl.sh), the HUD's font, the game's models (scripts/pack-kits.sh) and the lands
+# (scripts/fetch-kits.sh).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,8 +27,7 @@ if [[ "$have" != "$wanted" ]]; then
   fi
 fi
 
-scripts/fetch-kit.sh
-scripts/fetch-biomes.sh
+scripts/fetch-kits.sh
 scripts/pack-kits.sh
 cargo build -p race-master-client --lib --target wasm32-unknown-unknown --release --locked
 rm -rf web/dist
@@ -51,11 +50,9 @@ node "target/phone-controller-$revision/scripts/stage-split.mts" web web/dist
 mkdir -p web/dist/fonts
 cp crates/race-master-client/assets/fonts/* web/dist/fonts/
 # A page is sent such a file as it is: packed, it is less than half as large.
-gzip -9 --no-name --stdout target/stunt-track.kit.tar > web/dist/stunt-track.kit.tar.gz
-for land in sea canyon snow; do
-  gzip -9 --no-name --stdout "target/rocks-$land.kit.tar" > "web/dist/rocks-$land.kit.tar.gz"
+for kit in stunt-track-kit rocks-sea rocks-canyon rocks-snow trackside; do
+  gzip -9 --no-name --stdout "target/$kit.kit.tar" > "web/dist/$kit.kit.tar.gz"
 done
-gzip -9 --no-name --stdout target/trackside.kit.tar > web/dist/trackside.kit.tar.gz
 mkdir -p web/dist/biomes
-cp target/biomes/*.glb web/dist/biomes/
+cp target/kits/biome-kit/*.glb web/dist/biomes/
 echo "web/dist is ready: python3 -m http.server -d web/dist"
