@@ -17,6 +17,7 @@ use crate::hud::{
 };
 use crate::kit::SKINS;
 use crate::land::{Light, Way};
+use crate::marks::Marks;
 use crate::models::{self, vec3};
 use crate::prepare::{Nothing, Preparing, Ready, Wanted};
 use crate::records::Records;
@@ -191,6 +192,7 @@ pub struct Game {
     hud: Hud,
     stage: Stage,
     effects: Effects,
+    marks: Marks,
     camera: Camera,
     preparing: Option<Preparing>,
     ready: Option<Ready>,
@@ -301,6 +303,7 @@ impl Game {
             hud: Hud::for_display(),
             stage: Stage::new(&mut gpu.world, kit)?,
             effects: Effects::new(&mut gpu.world),
+            marks: Marks::new(&mut gpu.world),
             camera,
             preparing: None,
             ready: None,
@@ -607,6 +610,7 @@ impl Game {
     /// Sees to it that the track stands on the stage.
     fn set_up(&mut self, gpu: &mut Gpu, wanted: &Wanted, track: &Track) {
         self.effects.clear();
+        self.marks.clear();
         self.player = None;
         self.ghosts.clear();
         if matches!(wanted, Wanted::Own(_)) {
@@ -696,6 +700,7 @@ impl Game {
         self.owed = 0.0;
         self.respawn = false;
         self.effects.clear();
+        self.marks.lift();
         self.camera.snap(&subject(&shown, true, 0.0));
     }
 
@@ -1185,6 +1190,20 @@ impl Game {
             self.happened(event, &was);
         }
         self.dust();
+        if let Some(player) = &self.player {
+            let course = &player.run.course;
+            let along = player.run.car.along;
+            let on = course.begins.partition_point(|&from| from <= along);
+            // The other axle may stand on the next piece or still on the last.
+            let near = on.saturating_sub(2)..(on + 1).min(course.parts.len());
+            let stage = &self.stage;
+            let drawn = |at, normal| {
+                let mut parts = course.parts[near.clone()].iter();
+                parts.find_map(|part| stage.drawn(part, at, normal))
+            };
+            let wheels = &player.run.car.wheels;
+            self.marks.roll(wheels, player.now.velocity, drawn);
+        }
     }
 
     fn against(&self, number: usize, ticks: u32) -> Option<i64> {
@@ -1440,6 +1459,7 @@ impl Game {
         let moving = self.menu.is_none() && self.preparing.is_none() && !self.building;
         let seconds = if moving { self.frame } else { 0.0 };
         self.effects.show(&mut gpu.world, seconds);
+        self.marks.show(&mut gpu.world);
         self.lay_out(size, SKINS[paint], &view);
         self.sound(&view, moving);
         let mut scene = scene(&view, self.stage.light());

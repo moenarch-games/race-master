@@ -68,6 +68,7 @@ impl Game {
         self.tools.release_all();
         self.controls.take_pressed();
         self.effects.clear();
+        self.marks.clear();
         #[cfg(target_arch = "wasm32")]
         if let Some(builder) = &self.builder {
             let own = [("own", builder.id.to_string()), ("build", "1".to_owned())];

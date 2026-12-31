@@ -9,9 +9,6 @@ pub fn vec3(v: Vector) -> Vec3 {
     Vec3::new(v.0, v.1, v.2)
 }
 
-/// What makes ice of the kit's dark tarmac.
-pub const ICE: Vec3 = Vec3::new(4.2, 6.4, 7.6);
-
 /// Colours that several things share (linear).
 pub const ORANGE: Vec3 = Vec3::new(0.95, 0.36, 0.04);
 pub const TEAL: Vec3 = Vec3::new(0.02, 0.62, 0.58);

@@ -16,7 +16,7 @@ render-engine.workspace = true
 render-engine-kits.workspace = true
 input-bindings-core.workspace = true
 settings-core.workspace = true
-# The sea's waves.
+# The bed of the sea.
 noise-kernels.workspace = true
 # The HUD's font: glyphs rasterized into an atlas, metrics for layout.
 fontdue = "0.9.5"

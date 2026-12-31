@@ -2,14 +2,16 @@
 //! levels it is drawn with from afar. `scripts/fetch-kit.sh` fetches the kit.
 
 use crate::bent::{self, bent};
+use crate::land::levels;
 use crate::pictures::{Paint, Pictures, Sheet};
 use crate::stage::{gate_over, standing};
 use race_master_sim::piece::{KIT_PIECES, PIECES};
 use race_master_sim::track::PROPS;
 use render_engine::glam::Vec3;
-use render_engine::material::StandardMaterial;
+use render_engine::material::{AlphaMode, Sampler, StandardMaterial, TextureData};
 use render_engine::mesh::MeshData;
-use render_engine::world::{MaterialId, MeshId, World};
+use render_engine::wgpu::TextureFormat;
+use render_engine::world::{CoarserLevel, MaterialId, MeshId, World};
 use render_engine_kits::lod::{LodChain, LodView, Tier};
 use render_engine_kits::texture::Encoding;
 use render_engine_kits::{Kit as Files, Loader};
@@ -117,8 +119,14 @@ pub struct Kit {
     pub lit: MaterialId,
     /// The same, shining by itself.
     pub glow: MaterialId,
+    /// What a ghost is made of: one sees the road through it.
+    pub ghost: MaterialId,
+    /// The road of ice, which the kit has none of.
+    pub ice: MaterialId,
     /// Any model's chain of levels, for others to take after.
     pub shape: LodChain,
+    /// Each piece's road as it is drawn from near, triangle by triangle.
+    pub roads: BTreeMap<String, Vec<[Vec3; 3]>>,
     /// Where the rotor turns on its tower.
     pub hub: Vec3,
 }
@@ -138,6 +146,7 @@ impl Kit {
         let shown: Vec<String> = shown
             .chain(PROPS.iter().map(|prop| prop.id.to_owned()))
             .collect();
+        let mut roads = BTreeMap::new();
         let mut pictures = None;
         let mut meshes: BTreeMap<String, Vec<MeshData>> = BTreeMap::new();
         // The tile that the pieces are bent from which the kit does not have: part, level, mesh.
@@ -156,6 +165,7 @@ impl Kit {
                 if nodes.len() != scene.parts.len() {
                     return Err(format!("{key} has an empty part"));
                 }
+                let icy = nodes.iter().any(|node| node == "dirt");
                 for (node, part) in nodes.into_iter().zip(scene.parts) {
                     if material.is_none() {
                         let made = loader.material(world, &kit, &part.material);
@@ -177,15 +187,15 @@ impl Kit {
                     if name == tiled {
                         tile.push((node.clone(), level, part.mesh.clone()));
                     }
-                    let mesh = world.add_mesh(&part.mesh);
-                    match parts.iter_mut().find(|part| part.name == node) {
-                        Some(part) => part.meshes.push(mesh),
-                        None if level == 0 => parts.push(Part {
-                            name: node,
-                            meshes: vec![mesh],
-                        }),
-                        None => return Err(format!("{key} has {node} only from afar")),
+                    if node == "road" && icy {
+                        let mesh = world.add_mesh(&iced(&part.mesh));
+                        add(&mut parts, "ice", mesh);
                     }
+                    if node == "road" && level == 0 {
+                        roads.insert(name.clone(), triangles(&part.mesh));
+                    }
+                    let mesh = world.add_mesh(&part.mesh);
+                    add(&mut parts, &node, mesh);
                 }
                 if parts.iter().any(|part| part.meshes.len() != level + 1) {
                     return Err(format!("{key} loses a part in {}", of.variant));
@@ -207,20 +217,27 @@ impl Kit {
                 if *level == 0 {
                     corners.extend(&mesh.positions);
                 }
-                let id = world.add_mesh(&mesh);
-                match parts.iter_mut().find(|part| part.name == *node) {
-                    Some(part) => part.meshes.push(id),
-                    None => parts.push(Part {
-                        name: node.clone(),
-                        meshes: vec![id],
-                    }),
+                if node == "road" && piece.dirt {
+                    let ice = world.add_mesh(&iced(&mesh));
+                    add(&mut parts, "ice", ice);
                 }
+                if node == "road" && *level == 0 {
+                    roads.insert(name.clone(), triangles(&mesh));
+                }
+                let id = world.add_mesh(&mesh);
+                add(&mut parts, node, id);
                 if *level == PICTURED && node != "dirt" {
                     meshes.entry(name.clone()).or_default().push(mesh);
                 }
             }
             let chain = bent::chain(&slope, &corners);
             models.insert(name, Rc::new(Model { parts, chain }));
+        }
+        // The sea mirrors everything a level coarser.
+        for part in models.values().flat_map(|model| &model.parts) {
+            for level in part.meshes.windows(2) {
+                world.set_coarser_level(level[0], Some(CoarserLevel::Mesh(level[1])));
+            }
         }
         let mut pictures = pictures.ok_or("the kit is empty")?;
         for (i, name) in shown.iter().enumerate() {
@@ -247,6 +264,11 @@ impl Kit {
             normal_map_texture: None,
             ..lit
         };
+        let ghost = StandardMaterial {
+            base_color: lit.base_color.truncate().extend(0.36),
+            alpha_mode: AlphaMode::Blend,
+            ..lit
+        };
         let shape = models.values().find(|model| model.chain.levels.len() > 1);
         let shape = shape.ok_or("the kit has one level only")?.chain.clone();
         let hub = &kit.descriptor().ok_or("the kit is not described")?["wind"]["hub"];
@@ -256,8 +278,11 @@ impl Kit {
             models,
             pictures: pictures.finish(),
             shape,
+            roads,
             lit: world.add_material(&lit),
             glow: world.add_material(&glow),
+            ghost: world.add_material(&ghost),
+            ice: ice(world),
             hub: Vec3::from(hub),
         })
     }
@@ -271,6 +296,68 @@ impl Kit {
 
     pub fn body(&self, skin: usize) -> Rc<Model> {
         self.get(&body(skin))
+    }
+}
+
+/// Adds the next level of the part of this name.
+fn add(parts: &mut Vec<Part>, name: &str, mesh: MeshId) {
+    match parts.iter_mut().find(|part| part.name == name) {
+        Some(part) => part.meshes.push(mesh),
+        None => parts.push(Part {
+            name: name.to_owned(),
+            meshes: vec![mesh],
+        }),
+    }
+}
+
+fn triangles(mesh: &MeshData) -> Vec<[Vec3; 3]> {
+    let corners = mesh.indices.as_chunks::<3>().0.iter();
+    corners
+        .map(|corners| corners.map(|i| mesh.positions[i as usize]))
+        .collect()
+}
+
+/// A road of the kit as ice, whose picture covers the road's width and 16 m of its length and then
+/// repeats: the kit's tarmac does so within a quarter of its own.
+fn iced(road: &MeshData) -> MeshData {
+    const FROM: f32 = 8.0 / 1024.0;
+    const LONG: f32 = 496.0 / 1024.0;
+    let mut ice = road.clone();
+    for uv in &mut ice.uvs {
+        *uv = (*uv - FROM) / LONG;
+    }
+    ice
+}
+
+fn ice(world: &mut World) -> MaterialId {
+    let color = include_bytes!("../assets/surfaces/ice.jpg");
+    let rough = include_bytes!("../assets/surfaces/ice-rough.jpg");
+    let color = picture(color, TextureFormat::Rgba8UnormSrgb, 8);
+    let rough = picture(rough, TextureFormat::Rgba8Unorm, 4);
+    let ice = StandardMaterial {
+        base_color_texture: Some(world.add_texture(&color)),
+        metallic_roughness_texture: Some(world.add_texture(&rough)),
+        perceptual_roughness: 1.0,
+        ..StandardMaterial::default()
+    };
+    world.add_material(&ice)
+}
+
+/// One of the client's own pictures.
+pub fn picture(jpeg: &[u8], format: TextureFormat, anisotropy: u16) -> TextureData {
+    let picture = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .expect("a picture of the client")
+        .into_rgba8();
+    let (width, height) = picture.dimensions();
+    TextureData {
+        width,
+        height,
+        format,
+        levels: levels(picture.into_raw(), width as usize),
+        sampler: Sampler {
+            anisotropy_clamp: Some(anisotropy),
+            ..Sampler::default()
+        },
     }
 }
 

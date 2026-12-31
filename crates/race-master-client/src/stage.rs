@@ -3,18 +3,17 @@
 
 use crate::kit::{self, BANKS, HEADS, Kit, Model, Part, ROCKS};
 use crate::land::{Land, Light, Stone};
-use crate::models::{self, ICE, ORANGE, SKY, TEAL, vec3};
+use crate::models::{self, ORANGE, SKY, TEAL, vec3};
 use crate::pictures::Sheet;
+use crate::sea::{Sea, Shore};
 use crate::shape::Dice;
-use crate::texture;
 use race_master_sim::car::{Car, Motion, build};
 use race_master_sim::math::Quaternion;
 use race_master_sim::piece::{Frame, Piece, Role};
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{Placed, Prop, Spot, Track};
-use render_engine::glam::{EulerRot, IVec2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+use render_engine::glam::{EulerRot, IVec2, Mat3, Mat4, Quat, Vec2, Vec3};
 use render_engine::material::StandardMaterial;
-use render_engine::mesh::MeshData;
 use render_engine::world::{
     Appearance, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World,
 };
@@ -208,10 +207,10 @@ pub struct Stage {
     rotors: Vec<Rotor>,
     /// The biome the track lies in, if it is another than the sea.
     land: Option<Land>,
-    sky: (InstanceId, Instance),
-    sea: (InstanceId, Instance),
-    /// What is not the sea's hides it.
-    hidden: [bool; 2],
+    /// The sky of a sea without a land; nothing under a land's own.
+    sky: Option<InstanceId>,
+    dome: Instance,
+    sea: Sea,
     /// The parts of each car.
     cars: Vec<Vec<InstanceId>>,
 }
@@ -249,10 +248,31 @@ pub fn gate_over(piece: &Piece) -> Option<(&'static str, &'static str, f32)> {
     })
 }
 
+/// How far along `way` from `from` a triangle is met (Möller and Trumbore).
+fn pierced([a, b, c]: [Vec3; 3], from: Vec3, way: Vec3) -> Option<f32> {
+    let (ab, ac) = (b - a, c - a);
+    let p = way.cross(ac);
+    let whole = ab.dot(p);
+    if whole.abs() < 1e-7 {
+        return None;
+    }
+    let s = from - a;
+    let u = s.dot(p) / whole;
+    let q = s.cross(ab);
+    let v = way.dot(q) / whole;
+    let far = ac.dot(q) / whole;
+    (u >= -1e-4 && v >= -1e-4 && u + v <= 1.0002 && far >= 0.0).then_some(far)
+}
+
 /// Where the piece's own space is.
 fn standing_at(part: &Placed) -> Mat4 {
     let turn = Mat3::from_rotation_y(-std::f32::consts::FRAC_PI_2 * f32::from(part.at.turn));
     Mat4::from_translation(vec3(part.at.place())) * Mat4::from_mat3(turn)
+}
+
+/// How far a thing somebody put there is turned.
+fn turned(prop: &Prop) -> f32 {
+    -std::f32::consts::FRAC_PI_4 * f32::from(prop.turn)
 }
 
 /// On the sea at `at`, turned by `turn` and `scale` times as large.
@@ -301,6 +321,26 @@ impl Standing {
         Instance {
             mesh: self.model.parts[self.part].meshes[self.level],
             ..self.base
+        }
+    }
+}
+
+/// Things of the coast that stand together, their place and radius, and the sand about them.
+struct Group {
+    things: Vec<Thing>,
+    at: Vec2,
+    radius: f32,
+    shore: Option<Shore>,
+}
+
+impl Group {
+    /// Without sand.
+    fn of(things: Vec<Thing>, at: Vec2, radius: f32) -> Self {
+        Self {
+            things,
+            at,
+            radius,
+            shore: None,
         }
     }
 }
@@ -392,26 +432,13 @@ impl Stage {
             unlit: true,
             ..StandardMaterial::default()
         });
-        let ripples = texture::ripples();
-        let water = StandardMaterial {
-            base_color: Vec4::new(0.018, 0.115, 0.135, 1.0),
-            base_color_texture: Some(world.add_texture(&ripples.color)),
-            normal_map_texture: Some(world.add_texture(&ripples.normal)),
-            perceptual_roughness: 0.22,
-            metallic: 0.0,
-            reflectance: 0.55,
-            ..StandardMaterial::default()
-        };
-        let water = world.add_material(&water);
         let dome = world.add_mesh(&models::sky(-SUN.normalize()));
         let scale = Mat4::from_scale(Vec3::splat(SKY));
         let dome = unshadowed(instance(dome, air, scale));
-        let sheet = world.add_mesh(&sea_mesh());
-        let sheet = unshadowed(instance(sheet, water, Mat4::IDENTITY));
         Ok(Self {
-            sky: (world.add_instance(dome), dome),
-            sea: (world.add_instance(sheet), sheet),
-            hidden: [false; 2],
+            sky: Some(world.add_instance(dome)),
+            dome,
+            sea: Sea::new(world),
             land: None,
             kit,
             track: Layer::default(),
@@ -440,18 +467,16 @@ impl Stage {
         if let Some(land) = std::mem::replace(&mut self.land, land) {
             land.leave(world);
         }
-        let dry = self.land.as_ref().is_some_and(|land| !land.water);
-        let hidden = [dry, self.land.is_some()];
-        for (i, (id, base)) in [&mut self.sea, &mut self.sky].into_iter().enumerate() {
-            match (self.hidden[i], hidden[i]) {
-                (false, true) => {
-                    world.remove_instance(*id);
-                }
-                (true, false) => *id = world.add_instance(*base),
-                _ => {}
+        let water = self.land.as_ref().is_none_or(|land| land.water);
+        self.sea.show(world, water);
+        match (self.sky, self.land.is_none()) {
+            (Some(id), false) => {
+                world.remove_instance(id);
+                self.sky = None;
             }
+            (None, true) => self.sky = Some(world.add_instance(self.dome)),
+            _ => {}
         }
-        self.hidden = hidden;
     }
 
     /// The palette's pictures.
@@ -510,12 +535,12 @@ impl Stage {
             room.take(Vec2::new(at.x, at.z), prop.kind().radius);
         }
         self.seats(&mut things, &track.parts, &mut room);
+        let (seed, middle) = match coast {
+            Coast::About(seed) => (seed, room.middle),
+            Coast::Open => (7, Vec2::ZERO),
+        };
+        let farthest = (room.middle - middle).length() + room.reach;
         if let Some(land) = &mut self.land {
-            let (seed, middle) = match coast {
-                Coast::About(seed) => (seed, room.middle),
-                Coast::Open => (7, Vec2::ZERO),
-            };
-            let farthest = (room.middle - middle).length() + room.reach;
             land.settle(world, middle, farthest);
             Self::stones(land, &mut things, &mut room, seed);
             if !land.water {
@@ -523,20 +548,26 @@ impl Stage {
                 return;
             }
         }
-        match coast {
-            Coast::About(seed) => {
-                for (more, ..) in self.coast(world, &mut room, seed) {
-                    things.extend(more);
-                }
-            }
-            Coast::Open => {
-                for (more, at, radius) in self.coast(world, &mut Room::open(), 24) {
-                    if room.free(at, radius) {
-                        things.extend(more);
-                    }
-                }
+        let groups = match coast {
+            Coast::About(seed) => self.coast(world, &mut room, seed),
+            Coast::Open => self.coast(world, &mut Room::open(), 24),
+        };
+        let mut shores = Vec::new();
+        for prop in &track.scenery {
+            let at = vec3(prop.place());
+            let (at, turn) = (Vec2::new(at.x, at.z), turned(prop));
+            shores.extend(Shore::of(prop.kind().id, at, turn, 1.0));
+        }
+        for group in groups {
+            // The sand of what is in the road's way stays.
+            shores.extend(group.shore);
+            if coast != Coast::Open || room.free(group.at, group.radius) {
+                things.extend(group.things);
             }
         }
+        // In steps, so that the bed stays while a track grows.
+        let farthest = (farthest / 200.0).ceil() * 200.0;
+        self.sea.lay(world, shores, middle, farthest);
         self.track.settle(world, things);
     }
 
@@ -547,8 +578,9 @@ impl Stage {
         let aside = placed.pads().next().map_or(0.0, |pad| pad.middle);
         for (i, part) in model.parts.iter().enumerate() {
             let there = match part.name.as_str() {
-                "road" => placed.surface != Surface::Dirt,
+                "road" => placed.surface == Surface::Tarmac,
                 "dirt" => placed.surface == Surface::Dirt,
+                "ice" => placed.surface == Surface::Ice,
                 "rail" => placed.rails,
                 _ => true,
             };
@@ -561,12 +593,32 @@ impl Stage {
                 place
             };
             let mut thing = self.thing(&model, i, place, of);
-            if part.name == "road" && placed.surface == Surface::Ice {
-                // The kit has no ice: its tarmac, bright and blue.
-                thing.base.appearance.tint = ICE;
+            if part.name == "ice" {
+                thing.base.material = self.kit.ice;
             }
             things.push(thing);
         }
+    }
+
+    /// Where the drawn road is under a wheel that stands at `at` on this piece: the simulation's is
+    /// round, the drawn one of flat pieces.
+    pub fn drawn(&self, placed: &Placed, at: Vec3, normal: Vec3) -> Option<Vec3> {
+        const NEAR: f32 = 0.4;
+        let here = standing_at(placed);
+        let back = here.inverse();
+        let from = back.transform_point3(at + normal * NEAR);
+        let way = back.transform_vector3(-normal);
+        let road = self
+            .kit
+            .roads
+            .get(&format!("track.{}", placed.piece().id))?;
+        let hits = road
+            .iter()
+            .filter_map(|&corners| pierced(corners, from, way));
+        let far = hits
+            .min_by(f32::total_cmp)
+            .filter(|far| *far < 2.0 * NEAR)?;
+        Some(here.transform_point3(from + way * far))
     }
 
     fn gate(&self, things: &mut Vec<Thing>, placed: &Placed, of: Of) {
@@ -653,8 +705,7 @@ impl Stage {
     fn prop(&self, things: &mut Vec<Thing>, prop: &Prop, of: Of) {
         let id = prop.kind().id;
         let at = vec3(prop.place());
-        let turn = -std::f32::consts::FRAC_PI_4 * f32::from(prop.turn);
-        let place = afloat(Vec2::new(at.x, at.z), turn, 1.0);
+        let place = afloat(Vec2::new(at.x, at.z), turned(prop), 1.0);
         things.extend(self.model(id, place, of));
         if id == "tower.light" {
             things.extend(self.model("tower.light-lamp", place, of));
@@ -755,13 +806,8 @@ impl Stage {
         }
     }
 
-    /// Everything else, group by group, each with its place and radius.
-    fn coast(
-        &mut self,
-        world: &mut World,
-        room: &mut Room,
-        seed: u32,
-    ) -> Vec<(Vec<Thing>, Vec2, f32)> {
+    /// Everything else, group by group.
+    fn coast(&mut self, world: &mut World, room: &mut Room, seed: u32) -> Vec<Group> {
         const TAU: f32 = std::f32::consts::TAU;
         let mut groups = Vec::new();
         let mut dice = Dice::new(seed ^ 0x5ea);
@@ -775,11 +821,18 @@ impl Stage {
             for _ in 0..40 {
                 let at = room.somewhere(&mut dice, reach * 0.4, reach + 160.0);
                 if room.free(at, radius) {
-                    let place = afloat(at, dice.between(0.0, TAU), 1.0);
+                    let turn = dice.between(0.0, TAU);
+                    let place = afloat(at, turn, 1.0);
                     let things = names
                         .iter()
                         .flat_map(|name| self.model(name, place, Of::Nobody));
-                    groups.push((things.collect(), at, radius));
+                    let shore = names.iter().find_map(|name| Shore::of(name, at, turn, 1.0));
+                    groups.push(Group {
+                        things: things.collect(),
+                        at,
+                        radius,
+                        shore,
+                    });
                     room.take(at, radius);
                     break;
                 }
@@ -803,8 +856,13 @@ impl Stage {
             };
             let scale = dice.between(0.6, 1.3) * if near { 1.0 } else { 1.5 };
             if room.free(at, radius * scale) {
-                let place = afloat(at, dice.between(0.0, TAU), scale);
-                groups.push((self.model(name, place, Of::Nobody), at, radius * scale));
+                let turn = dice.between(0.0, TAU);
+                groups.push(Group {
+                    things: self.model(name, afloat(at, turn, scale), Of::Nobody),
+                    at,
+                    radius: radius * scale,
+                    shore: Shore::of(name, at, turn, scale),
+                });
                 room.take(at, radius * scale * 0.7);
             }
         }
@@ -817,7 +875,7 @@ impl Stage {
             let at = room.somewhere(&mut dice, 0.0, reach + 120.0);
             if room.free(at, radius) {
                 let place = afloat(at, dice.between(0.0, TAU), 1.0);
-                groups.push((self.model(name, place, Of::Nobody), at, radius));
+                groups.push(Group::of(self.model(name, place, Of::Nobody), at, radius));
             }
         }
         // A row of turbines out at sea.
@@ -837,7 +895,11 @@ impl Stage {
                 phase: dice.between(0.0, TAU),
             });
             // Nothing makes way for a road so far out.
-            groups.push((self.model("wind.tower", tower, Of::Nobody), at, 0.0));
+            groups.push(Group::of(
+                self.model("wind.tower", tower, Of::Nobody),
+                at,
+                0.0,
+            ));
         }
         // Land far away, where the pictures have none.
         let far = if self.land.is_some() { 0 } else { 6 };
@@ -851,7 +913,7 @@ impl Stage {
             for thing in &mut land {
                 thing.base.shadow = ShadowCasting::NONE;
             }
-            groups.push((land, at, 0.0));
+            groups.push(Group::of(land, at, 0.0));
         }
         groups
     }
@@ -936,22 +998,12 @@ impl Stage {
         if let Some(land) = &mut self.land {
             land.follow(world, eye);
         }
-        let under = Vec3::new(
-            (eye.x / 64.0).round() * 64.0,
-            0.0,
-            (eye.z / 64.0).round() * 64.0,
-        );
-        for ((id, base), at) in [
-            (&mut self.sea, under),
-            (&mut self.sky, eye.with_y(eye.y * 0.2)),
-        ]
-        .into_iter()
-        .zip(self.hidden)
-        .filter_map(|(what, hidden)| (!hidden).then_some(what))
-        {
-            let mut moved = *base;
-            moved.world_from_local = Mat4::from_translation(at) * base.world_from_local;
-            world.set_instance(*id, moved);
+        self.sea.follow(world, eye);
+        if let Some(id) = self.sky {
+            let mut moved = self.dome;
+            let at = eye.with_y(eye.y * 0.2);
+            moved.world_from_local = Mat4::from_translation(at) * moved.world_from_local;
+            world.set_instance(id, moved);
         }
         while self.cars.len() > cars.len() {
             for id in self.cars.pop().expect("a car") {
@@ -1007,27 +1059,12 @@ impl Stage {
         if let Coat::Ghost(_) = coat {
             for part in &mut parts {
                 part.shadow = ShadowCasting::NONE;
-                part.appearance.fade = 0.42 * near;
+                part.appearance.fade = near;
+                if part.material == self.kit.lit {
+                    part.material = self.kit.ghost;
+                }
             }
         }
         parts
     }
-}
-
-/// The sea about the origin, paler over the shallows near the middle of the view.
-fn sea_mesh() -> MeshData {
-    let mut shaper = crate::shape::Shaper::new(34.0);
-    let half = SKY * 0.98;
-    shaper.sheet(28, 28, |column, row| {
-        // Finer near the middle.
-        let bend = |i: u32| {
-            let t = i as f32 / 14.0 - 1.0;
-            t * t.abs() * half
-        };
-        let at = Vec3::new(bend(column), 0.0, bend(row));
-        let far = (at.length() / SKY).min(1.0);
-        let tint = Vec3::ONE.lerp(Vec3::new(9.0, 3.6, 3.6), far.sqrt() * far);
-        (at, Vec2::new(at.x, at.z), tint)
-    });
-    shaper.finish()
 }

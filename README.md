@@ -212,7 +212,8 @@ Until the first track can be driven the page takes 12.5 MB, 3.1 MB of it the sea
 | --- | --- |
 | ![Onto the dirt in the red canyon](docs/pictures/canyon.jpg) | ![From dirt onto ice in the frozen fjord](docs/pictures/fjord.jpg) |
 
-Skies, surfaces, rocks and plants of the lands are from [Poly Haven](https://polyhaven.com) (CC0 1.0). Their hills were
+Skies, surfaces, rocks and plants of the lands are from [Poly Haven](https://polyhaven.com) (CC0 1.0). So is the
+sand under the sea; the ice of the road is made from [ambientCG](https://ambientcg.com)'s (CC0 1.0). Their hills were
 shaped from elevation data of the U.S. Geological Survey's 3D Elevation Program (public domain).
 
 ## Running it

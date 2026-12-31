@@ -632,7 +632,7 @@ fn triple(value: &Value) -> Option<Vec3> {
 }
 
 /// The picture and its smaller levels, each the mean of four texels.
-fn levels(texels: Vec<u8>, width: usize) -> Vec<Vec<u8>> {
+pub fn levels(texels: Vec<u8>, width: usize) -> Vec<Vec<u8>> {
     let height = texels.len() / 4 / width;
     let (mut wide, mut high) = (width, height);
     let mut levels = vec![texels];
