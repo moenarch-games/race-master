@@ -1,0 +1,9 @@
+{
+  "blenderVersion": "5.3.0",
+  "recipes": {
+    "kits/recipes/rocks.py": "92f9ba34c981d9db7d35d85c7d64a3303f339efab3c4835607248ecd6ecda4e2",
+    "kits/recipes/formations.py": "2755ef14d5486f5073b61028ea409ba312b98c816f8985e66584250372cdb234",
+    "kits/recipes/formation_skins.py": "22ec0c41bfc00be080b3deda1f97ecc554a401eca5fa08e37192cc904560076a"
+  },
+  "provenance": "original: shaped and coloured by the recipes from seeds"
+}

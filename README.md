@@ -219,7 +219,7 @@ shaped from elevation data of the U.S. Geological Survey's 3D Elevation Program 
 ## Running it
 
 ```sh
-scripts/fetch-kit.sh && scripts/fetch-biomes.sh                # the models and the lands, once
+scripts/fetch-kit.sh && scripts/fetch-biomes.sh && scripts/pack-kits.sh   # the models and the lands, once
 cargo run --release -p race-master-client                      # the game
 cargo run --release -p race-master-client -- --seed 4711 --level 4
 scripts/build-web.sh                                           # the page, in web/dist
@@ -233,7 +233,8 @@ On Linux the build needs `libasound2-dev`. Without a GPU, set `WGPU_FORCE_FALLBA
 drivers and the generator, on [physics-engine](https://github.com/moritzbrantner/physics-engine).
 `race-master-client` shows it with [render-engine](https://github.com/moritzbrantner/render-engine).
 The models are made in Blender by scripts, as asset-tooling's
-[stunt-track kit](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/stunt-track-kit.md).
+[stunt-track kit](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/stunt-track-kit.md). The rocks
+and what stands beside a track are the game's own, grown from numbers and seeds: [kits](kits/README.md).
 The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s, baked in Blender too.
 [AGENTS.md](AGENTS.md) says where things are and how they are checked,
 [docs/handling.md](docs/handling.md) has the car in numbers, and

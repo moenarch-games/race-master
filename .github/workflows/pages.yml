@@ -12,6 +12,7 @@ on:
       - "scripts/build-web.sh"
       - "scripts/fetch-kit.sh"
       - "scripts/fetch-biomes.sh"
+      - "scripts/pack-kits.sh"
       - "scripts/fetch-webgl.sh"
       - "scripts/stage-webgl.mjs"
       - "Cargo.toml"

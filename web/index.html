@@ -25,6 +25,13 @@
         if (!response.ok) throw new Error(`${name}: ${response.status}`);
         return response.arrayBuffer();
       };
+      // The game's own kits: a land's rocks, and what stands beside a track.
+      window.own = async (name) => {
+        const response = await fetch(`./${name}.kit.tar.gz`);
+        if (!response.ok) throw new Error(`${name}: ${response.status}`);
+        const tar = response.body.pipeThrough(new DecompressionStream("gzip"));
+        return new Response(tar).arrayBuffer();
+      };
     </script>
     <script type="importmap">
       {"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}

@@ -26,6 +26,8 @@ mod palette;
 mod pictures;
 mod prepare;
 mod records;
+mod rocks;
+mod scatter;
 mod sea;
 mod settings;
 mod shape;
@@ -35,6 +37,7 @@ mod stage;
 mod store;
 mod telling;
 mod tours;
+mod trackside;
 mod ui;
 #[cfg(target_arch = "wasm32")]
 mod web;

@@ -2,23 +2,25 @@
 //! cars. It only reads the simulation.
 
 use crate::kit::{self, BANKS, HEADS, Kit, Model, Part, ROCKS};
-use crate::land::{Land, Light, Stone};
+use crate::land::{Land, Light};
 use crate::models::{self, ORANGE, SKY, TEAL, vec3};
 use crate::pictures::Sheet;
+use crate::scatter::{Put, Room, scatter};
 use crate::sea::{Sea, Shore};
 use crate::shape::Dice;
+use crate::trackside::trackside;
 use race_master_sim::car::{Car, Motion, build};
 use race_master_sim::math::Quaternion;
 use race_master_sim::piece::{Frame, Piece, Role};
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{Placed, Prop, Spot, Track};
-use render_engine::glam::{EulerRot, IVec2, Mat3, Mat4, Quat, Vec2, Vec3};
+use render_engine::glam::{EulerRot, Mat3, Mat4, Quat, Vec2, Vec3};
 use render_engine::material::StandardMaterial;
 use render_engine::world::{
     Appearance, Instance, InstanceId, MaterialId, MeshId, ShadowCasting, World,
 };
 use render_engine_kits::lod::LodChain;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The way sunlight goes.
@@ -345,83 +347,6 @@ impl Group {
     }
 }
 
-/// Which cells near the road are taken, and where the track lies.
-#[derive(Clone)]
-struct Room {
-    taken: HashSet<IVec2>,
-    middle: Vec2,
-    reach: f32,
-}
-
-impl Room {
-    const CELL: f32 = 16.0;
-
-    fn of(parts: &[Placed]) -> Self {
-        let mut taken = HashSet::new();
-        let (mut low, mut high) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-        for part in parts {
-            let piece = part.piece();
-            let mut along = 0.0;
-            while along < piece.length {
-                let at = vec3(part.frame(piece.at(along)).at);
-                let at = Vec2::new(at.x, at.z);
-                (low, high) = (low.min(at), high.max(at));
-                taken.insert((at / Self::CELL).round().as_ivec2());
-                along += 8.0;
-            }
-        }
-        if parts.is_empty() {
-            return Self::open();
-        }
-        Self {
-            taken,
-            middle: (low + high) / 2.0,
-            reach: ((high - low) / 2.0).length(),
-        }
-    }
-
-    /// Nothing but sea, for [`Coast::Open`].
-    fn open() -> Self {
-        Self {
-            taken: HashSet::new(),
-            middle: Vec2::ZERO,
-            reach: 420.0,
-        }
-    }
-
-    /// Whether a thing of this radius is clear of the road.
-    fn free(&self, at: Vec2, radius: f32) -> bool {
-        // The road is 14 m wide.
-        let clear = radius + 10.0 + Self::CELL / 2.0;
-        let cells = (clear / Self::CELL).ceil() as i32;
-        let cell = (at / Self::CELL).round().as_ivec2();
-        (-cells..=cells).all(|x| {
-            (-cells..=cells).all(|y| {
-                let near = cell + IVec2::new(x, y);
-                let away = (near.as_vec2() * Self::CELL - at).length();
-                away > clear || !self.taken.contains(&near)
-            })
-        })
-    }
-
-    /// Takes the place, so that nothing else stands there.
-    fn take(&mut self, at: Vec2, radius: f32) {
-        let cells = (radius / Self::CELL).ceil() as i32;
-        let cell = (at / Self::CELL).round().as_ivec2();
-        for x in -cells..=cells {
-            for y in -cells..=cells {
-                self.taken.insert(cell + IVec2::new(x, y));
-            }
-        }
-    }
-
-    /// A place between `from` and `to` metres from the track's middle.
-    fn somewhere(&self, dice: &mut Dice, from: f32, to: f32) -> Vec2 {
-        let turn = dice.between(0.0, std::f32::consts::TAU);
-        self.middle + Vec2::from_angle(turn) * dice.between(from, to)
-    }
-}
-
 impl Stage {
     /// # Errors
     ///
@@ -534,15 +459,62 @@ impl Stage {
             let at = vec3(prop.place());
             room.take(Vec2::new(at.x, at.z), prop.kind().radius);
         }
-        self.seats(&mut things, &track.parts, &mut room);
+        let plain = self.land.as_ref().is_none_or(|land| land.side.is_empty());
+        if plain || coast == Coast::Open {
+            self.seats(&mut things, &track.parts, &mut room);
+        }
         let (seed, middle) = match coast {
             Coast::About(seed) => (seed, room.middle),
             Coast::Open => (7, Vec2::ZERO),
         };
+        let mut shores = Vec::new();
+        let mut open = Room::open();
         let farthest = (room.middle - middle).length() + room.reach;
         if let Some(land) = &mut self.land {
             land.settle(world, middle, farthest);
-            Self::stones(land, &mut things, &mut room, seed);
+            if coast != Coast::Open {
+                let up = trackside(&land.side, &track.parts, &mut room, seed);
+                things.extend(up.things.iter().map(|side| Thing {
+                    model: Rc::clone(&side.stone.model),
+                    part: 0,
+                    base: instance(
+                        side.stone.model.parts[0].meshes[0],
+                        side.stone.material,
+                        side.place,
+                    ),
+                    of: Of::Nobody,
+                }));
+                let shaft = self.kit.get("pylon.shaft");
+                things.extend(up.legs.iter().map(|top| {
+                    // The column is made 4 m high.
+                    let place = Mat4::from_scale_rotation_translation(
+                        Vec3::new(0.45, top.y / 4.0, 0.45),
+                        Quat::IDENTITY,
+                        top.with_y(0.0),
+                    );
+                    Thing {
+                        model: Rc::clone(&shaft),
+                        part: 0,
+                        base: instance(shaft.parts[0].meshes[0], self.kit.lit, place),
+                        of: Of::Nobody,
+                    }
+                }));
+            }
+            // Where people build, the land stays as it is while the road grows through it.
+            let mut put = match coast {
+                Coast::About(_) => scatter(land, &track.parts, &mut room, seed),
+                Coast::Open => scatter(land, &[], &mut open, seed),
+            };
+            put.retain(|put| {
+                coast != Coast::Open || room.free(put.at, put.stone.radius * put.scale)
+            });
+            things.extend(Self::stones(&put));
+            if land.water {
+                shores.extend(
+                    put.iter()
+                        .map(|put| Shore::about(put.at, put.stone.radius * put.scale)),
+                );
+            }
             if !land.water {
                 self.track.settle(world, things);
                 return;
@@ -550,9 +522,8 @@ impl Stage {
         }
         let groups = match coast {
             Coast::About(seed) => self.coast(world, &mut room, seed),
-            Coast::Open => self.coast(world, &mut Room::open(), 24),
+            Coast::Open => self.coast(world, &mut open, 24),
         };
-        let mut shores = Vec::new();
         for prop in &track.scenery {
             let at = vec3(prop.place());
             let (at, turn) = (Vec2::new(at.x, at.z), turned(prop));
@@ -738,72 +709,18 @@ impl Stage {
         }
     }
 
-    /// The rocks and plants of a land: large rocks with their rubble and bushes about them, and
-    /// single ones.
-    fn stones(land: &Land, things: &mut Vec<Thing>, room: &mut Room, seed: u32) {
-        let mut dice = Dice::new(seed ^ 0x57a);
-        let reach = room.reach;
-        let mut order: Vec<&Stone> = land.stones.iter().collect();
-        order.sort_by(|a, b| b.radius.total_cmp(&a.radius));
-        let (large, small) = order.split_at(order.len().div_ceil(2));
-        let plants: Vec<&Stone> = land.plants.iter().collect();
-        let mut put = |room: &mut Room, dice: &mut Dice, of: &[&Stone], at: Vec2, grown: f32| {
-            let pick = (dice.between(0.0, of.len() as f32) as usize).min(of.len().max(1) - 1);
-            let of = of.get(pick)?;
-            let scale = dice.between(0.65, 1.25) * grown;
-            let radius = of.radius * scale;
-            if !room.free(at, radius) {
-                return None;
-            }
-            // The light is in its picture: it is never turned.
-            things.push(Thing {
-                model: Rc::clone(&of.model),
-                part: 0,
-                base: instance(
-                    of.model.parts[0].meshes[0],
-                    of.material,
-                    afloat(at, 0.0, scale),
-                ),
-                of: Of::Nobody,
-            });
-            Some(radius)
-        };
-        let beside = |dice: &mut Dice, at: Vec2, from: f32, to: f32| {
-            let turn = dice.between(0.0, std::f32::consts::TAU);
-            at + Vec2::from_angle(turn) * dice.between(from, to)
-        };
-        for i in 0..60 {
-            let near = i % 3 != 0;
-            let (at, grown) = if near {
-                (room.somewhere(&mut dice, 0.0, reach + 60.0), 0.9)
-            } else {
-                (room.somewhere(&mut dice, reach, reach + 420.0), 1.3)
-            };
-            let Some(radius) = put(room, &mut dice, large, at, grown) else {
-                continue;
-            };
-            for _ in 0..4 {
-                let to = beside(&mut dice, at, radius * 0.85, radius * 1.5);
-                put(room, &mut dice, small, to, 0.8);
-            }
-            room.take(at, radius * 0.8);
-            for _ in 0..5 {
-                let to = beside(&mut dice, at, radius, radius * 1.5 + 12.0);
-                put(room, &mut dice, &plants, to, 1.0);
-            }
-        }
-        for _ in 0..140 {
-            let at = room.somewhere(&mut dice, 0.0, reach + 200.0);
-            put(room, &mut dice, small, at, 0.9);
-        }
-        // Plants stand together.
-        for _ in 0..90 {
-            let at = room.somewhere(&mut dice, 0.0, reach + 260.0);
-            for _ in 0..6 {
-                let to = beside(&mut dice, at, 0.0, 26.0);
-                put(room, &mut dice, &plants, to, 1.0);
-            }
-        }
+    /// The rocks and plants of a land.
+    fn stones(put: &[Put]) -> impl Iterator<Item = Thing> {
+        put.iter().map(|put| Thing {
+            model: Rc::clone(&put.stone.model),
+            part: 0,
+            base: instance(
+                put.stone.model.parts[0].meshes[0],
+                put.stone.material,
+                afloat(put.at, put.turn, put.scale),
+            ),
+            of: Of::Nobody,
+        })
     }
 
     /// Everything else, group by group.
@@ -848,6 +765,8 @@ impl Stage {
             };
             let (name, radius) = match i % 6 {
                 1 | 4 => (BANKS[i / 6 % 2], 36.0),
+                // A land brings its own rocks.
+                _ if self.land.is_some() => continue,
                 5 if i % 4 == 1 => ("rock.arch", 34.0),
                 _ => {
                     let rock = i / 2 % 4;

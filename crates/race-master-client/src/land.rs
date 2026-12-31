@@ -7,6 +7,7 @@
 //! the surroundings that light everything live are the ones it was baked with.
 
 use crate::kit::{Model, Part};
+use crate::rocks::{self, Quarry};
 use race_master_sim::biome::Biome;
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 use render_engine::impostor::{ImpostorLayout, OctahedralImpostor};
@@ -48,14 +49,21 @@ pub fn exposure(ev100: f32) -> f32 {
 pub struct Stone {
     pub model: Rc<Model>,
     pub radius: f32,
+    pub high: f32,
+    /// Half its length along x and its width along z.
+    pub half: Vec2,
     pub material: MaterialId,
+    /// Whether it may be turned: one with the light in its picture may not.
+    pub turns: bool,
 }
 
 /// A biome that is in the world.
 pub struct Land {
     pub light: Light,
-    /// The baked rocks.
+    /// Its rocks.
     pub stones: Vec<Stone>,
+    /// What people put up beside a track.
+    pub side: Vec<Stone>,
     /// Flat pictures of plants, from every side.
     pub plants: Vec<Stone>,
     /// It stands in the sea.
@@ -116,7 +124,7 @@ impl Land {
 }
 
 /// A biome's file as it arrives: nothing yet, what it holds, or why it does not come.
-type Arriving = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
+pub type Arriving = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
 
 /// Asks for a biome's file.
 #[cfg(target_arch = "wasm32")]
@@ -148,6 +156,10 @@ pub struct Way {
     pub to: Biome,
     arriving: Arriving,
     opening: Option<Opening>,
+    /// The land, once it is there and waits for its rocks and for what stands beside a track.
+    land: Option<Land>,
+    kits: Vec<Arriving>,
+    quarry: Option<Quarry>,
 }
 
 impl Way {
@@ -156,6 +168,12 @@ impl Way {
             to,
             arriving: ask(to),
             opening: None,
+            land: None,
+            kits: vec![
+                rocks::ask("trackside"),
+                rocks::ask(&format!("rocks-{}", to.id())),
+            ],
+            quarry: None,
         }
     }
 
@@ -165,8 +183,15 @@ impl Way {
     ///
     /// If the file does not come, or is not one of the kit's.
     pub fn step(&mut self, world: &mut World, shape: &LodChain) -> Result<Option<Land>, String> {
+        if self.land.is_some() {
+            return self.furnish(world);
+        }
         if let Some(opening) = &mut self.opening {
-            return opening.work(world, shape);
+            self.land = opening.work(world, shape)?;
+            if self.land.is_some() {
+                self.opening = None;
+            }
+            return Ok(None);
         }
         if let Some(file) = self.arriving.take() {
             self.opening = Some(Opening::new(&file?)?);
@@ -174,8 +199,40 @@ impl Way {
         Ok(None)
     }
 
+    /// Brings the rocks into the land that is there, one at a time.
+    fn furnish(&mut self, world: &mut World) -> Result<Option<Land>, String> {
+        let Some(quarry) = &mut self.quarry else {
+            if let Some(file) = self.kits.last().and_then(|kit| kit.take()) {
+                self.quarry = Some(Quarry::new(&file?)?);
+            }
+            return Ok(None);
+        };
+        let Some(rocks) = quarry.work(world)? else {
+            return Ok(None);
+        };
+        if let Some(land) = &mut self.land {
+            if self.kits.len() == 2 {
+                land.stones = rocks.stones;
+            } else {
+                land.side = rocks.stones;
+            }
+            land.meshes.extend(rocks.meshes);
+            land.textures.extend(rocks.textures);
+            land.materials.extend(rocks.materials);
+        }
+        self.quarry = None;
+        self.kits.pop();
+        Ok(self.land.take_if(|_| self.kits.is_empty()))
+    }
+
     /// Goes no farther.
     pub fn leave(self, world: &mut World) {
+        if let Some(quarry) = self.quarry {
+            quarry.leave(world);
+        }
+        if let Some(land) = self.land {
+            land.leave(world);
+        }
         let Some(opening) = self.opening else { return };
         let plants = opening.plants.into_iter().flatten();
         for texture in opening.textures.into_iter().chain(plants) {
@@ -523,9 +580,12 @@ impl Opening {
         };
         let rock = named("near").or_else(|| named("sky"))?;
         let stones = stones.into_iter().map(|(model, radius)| Stone {
+            high: model.chain.center.y * 2.0,
+            half: Vec2::splat(radius),
             model,
             radius,
             material: rock,
+            turns: false,
         });
         let stones = stones.collect();
         let mut all: Vec<_> = materials.into_values().map(|(_, id)| id).collect();
@@ -564,7 +624,10 @@ impl Opening {
                     chain,
                 }),
                 radius: radius * 0.6,
+                high: center.y + radius,
+                half: Vec2::splat(radius * 0.6),
                 material,
+                turns: false,
             });
         }
         let sun = &extras["sun"];
@@ -581,6 +644,7 @@ impl Opening {
             },
             water: extras["water"] == true,
             stones,
+            side: Vec::new(),
             plants,
             sky: sky?,
             around,

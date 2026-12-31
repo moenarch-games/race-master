@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes the pictures of the sand under the sea and of the road of ice from their sources, which it
-downloads, and the cloud that dust and smoke are made of from noise.
+downloads, and from noise the cloud that dust and smoke are made of and the relief of stone.
 
     python3 scripts/gen-surfaces.py
 
@@ -19,22 +19,18 @@ from PIL import Image, ImageFilter, ImageOps
 
 OUT = pathlib.Path(__file__).parent.parent / "crates/race-master-client/assets/surfaces"
 
-
 def get(url):
     request = urllib.request.Request(url, headers={"User-Agent": "race-master-surfaces/1.0"})
     with urllib.request.urlopen(request, timeout=120) as answer:
         return answer.read()
 
-
 def polyhaven(name):
     files = json.loads(get(f"https://api.polyhaven.com/files/{name}"))
     return Image.open(io.BytesIO(get(files["Diffuse"]["1k"]["jpg"]["url"])))
 
-
 def ambientcg(name, *maps):
     archive = zipfile.ZipFile(io.BytesIO(get(f"https://ambientcg.com/get?file={name}_1K-JPG.zip")))
     return [Image.open(io.BytesIO(archive.read(f"{name}_1K-JPG_{m}.jpg"))) for m in maps]
-
 
 def sand():
     picture = ImageOps.grayscale(polyhaven("aerial_beach_01")).resize((512, 512), Image.LANCZOS)
@@ -43,11 +39,9 @@ def sand():
     picture = ImageOps.autocontrast(picture, cutoff=0.5).point(lambda value: 128 + value * 0.45)
     picture.save(OUT / "sand.jpg", quality=80)
 
-
 def smooth(low, high, value):
     share = np.clip((value - low) / (high - low), 0, 1)
     return share * share * (3 - 2 * share)
-
 
 def wavy(side, seed, waves):
     """Noise about -1..1 that repeats: the same along a road without end."""
@@ -58,7 +52,6 @@ def wavy(side, seed, waves):
         i, j = dice.integers(-waves, waves + 1, 2)
         total += np.sin(i * x + j * y + dice.uniform(0, 2 * np.pi))
     return total / np.abs(total).max()
-
 
 def ice():
     """14 m of road across and 16 m along, which repeat: worn ice between blown snow and the kerbs."""
@@ -98,7 +91,6 @@ def ice():
     image = Image.fromarray((packed * 255).astype("uint8"))
     image.save(OUT / "ice-rough.jpg", quality=80, subsampling=0)
 
-
 def cloud():
     """Sixteen frames of a cloud that turns over and thins out, bright where it is solid."""
     side, frames = 256, 4
@@ -124,8 +116,40 @@ def cloud():
     image = Image.fromarray((np.clip(sheet, 0, 1) * 255).astype("uint8"))
     image.filter(ImageFilter.GaussianBlur(2.5)).save(OUT / "cloud.jpg", quality=85)
 
+def stone():
+    """The relief of split stone, 3.5 m of it: chips and grit, as a normal map (green up)."""
+    side = 512
+    rng = np.random.default_rng(11)
+    # Cells about points, tiled: the edges where chips broke off.
+    height = np.zeros((side, side), "f4")
+    grid = np.stack(np.meshgrid(np.arange(side), np.arange(side)), -1).astype("f4") / side
+    for count, loud in ((22, 1.0), (90, 0.55), (420, 0.28)):
+        points, tilt = rng.random((count, 2)), rng.uniform(-1, 1, (count, 2))
+        rise = rng.uniform(-0.5, 0.5, count)
+        first = np.full((side, side), 9.0, "f4")
+        plane = np.zeros((side, side), "f4")
+        for point, lean, up in zip(points, tilt, rise):
+            off = (grid - point + 0.5) % 1.0 - 0.5
+            away = np.hypot(off[..., 0], off[..., 1])
+            nearer = away < first
+            plane = np.where(nearer, up * 0.5 + (off * lean).sum(-1) * np.sqrt(count) * 0.7, plane)
+            first = np.minimum(first, away)
+        height += plane * loud / np.sqrt(count) * 5
+    height += wavy(side, 7, 34) * 0.10
+
+    def blurred(of):
+        return sum(np.roll(of, (y, x), (0, 1)) for y in (-1, 0, 1) for x in (-1, 0, 1)) / 9
+
+    height = blurred(height) * 26
+    across = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) / 2
+    down = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) / 2
+    normal = np.stack([-across, down, np.ones_like(height)], -1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    picture = Image.fromarray(((normal * 0.5 + 0.5) * 255).round().astype("u1"), "RGB")
+    picture.save(OUT / "stone.jpg", quality=90, subsampling=0)
 
 OUT.mkdir(parents=True, exist_ok=True)
 sand()
 ice()
 cloud()
+stone()
