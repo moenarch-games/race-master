@@ -937,7 +937,8 @@ impl Game {
             sounds.set_volume(self.settings.share(Setting::Volume));
         }
         if let Some((_, left)) = &mut self.notice {
-            *left -= seconds;
+            // At most a quarter a frame: where a frame takes longer than a notice stays, it is still drawn.
+            *left -= seconds.min(NOTICE / 4.0);
         }
         self.notice.take_if(|(_, left)| *left <= 0.0);
         if let Some((_, left)) = &mut self.split {
