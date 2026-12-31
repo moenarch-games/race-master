@@ -25,7 +25,8 @@ An arcade time-attack racer for desktop and browser. The README has how to play 
   bed and of the road of ice, and the cloud that dust and smoke are made of.
 - The lands are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s release that `assets/biomes.pin.json` names;
   `scripts/fetch-biomes.sh` gets them. A land is one glTF: `land::Way` reads it, a picture a frame. Its light is
-  in its pictures (unlit), its sun and environment light everything live, and a `Stone` is never turned. A
+  in its pictures (unlit), its sun and environment light everything live, and its plants are never turned. The rocks it brings are
+  left out: the game has its own. A
   changed look is baked and released there first. `scripts/lands/*.png` are what CI's page check compares each
   land with; after a wanted change take the new ones from its artifact.
 
