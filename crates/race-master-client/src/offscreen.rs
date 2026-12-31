@@ -27,6 +27,9 @@ pub struct Args {
     size: Option<(u32, u32)>,
 }
 
+/// Frames drawn before a picture: the life of what the wheels throw up.
+const FLIES: u32 = 110;
+
 const USAGE: &str = "usage: race-master-client [--track N | --seed N | --code LINK_OR_TEXT | --file FILE] \
     [--level 1-5] [--build new] \
     [--drive bronze|silver|gold|pilot] [--view chase|bonnet|beside|over] \
@@ -78,6 +81,7 @@ pub fn run(args: &Args) -> Result<(), String> {
     let mut gpu = Gpu::offscreen(width, height)?;
     let kit = crate::kit::read()?;
     let mut game = Game::new(&mut gpu, args.options.clone(), None, false, &kit)?;
+    game.leave_gamepads();
     let start = std::time::Instant::now();
     while !game.is_ready() {
         game.prepare(&mut gpu, Duration::from_secs(1));
@@ -96,7 +100,15 @@ pub fn run(args: &Args) -> Result<(), String> {
         game.play(&mut gpu, TICK * 1.000_01);
         game.follow();
         let last = frame == frames;
-        if !last && args.every.is_none_or(|every| frame % every != 0) {
+        let ahead = args
+            .every
+            .map_or(u32::MAX, |every| (every - frame % every) % every)
+            .min(frames - frame);
+        // What flies in a picture came up in the frames before it.
+        if (1..=FLIES).contains(&ahead) && args.screenshot.is_some() {
+            game.draw(&mut gpu)?;
+        }
+        if ahead > 0 {
             continue;
         }
         let begin = std::time::Instant::now();
@@ -162,6 +174,7 @@ fn perform(
                 for _ in 0..time.parse().map_err(|_| wrong())? {
                     game.play(gpu, TICK * 1.000_01);
                     game.follow();
+                    game.draw(gpu)?;
                 }
                 game.key(code, None, false, false);
             }
@@ -194,6 +207,7 @@ fn perform(
         for _ in 0..ticks {
             game.play(gpu, TICK * 1.000_01);
             game.follow();
+            game.draw(gpu)?;
         }
         // The buttons are where the last frame had them.
         game.draw(gpu)?;

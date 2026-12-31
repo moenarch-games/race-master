@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes the pictures of the sand under the sea and of the road of ice from their sources, which it
-downloads.
+downloads, and the cloud that dust and smoke are made of from noise.
 
     python3 scripts/gen-surfaces.py
 
@@ -99,6 +99,33 @@ def ice():
     image.save(OUT / "ice-rough.jpg", quality=80, subsampling=0)
 
 
+def cloud():
+    """Sixteen frames of a cloud that turns over and thins out, bright where it is solid."""
+    side, frames = 256, 4
+    y, x = (np.mgrid[0:side, 0:side] + 0.5) / side * 2 - 1
+    far = np.hypot(x, y)
+    # Noise of ever smaller waves, folded so that it is round above and creased below. It goes over
+    # into another while the cloud grows out of its middle.
+    billows = [
+        sum(np.abs(wavy(side, 20 + 10 * i + k, 2 ** (k + 1))) * 0.55**k for k in range(4))
+        for i in range(3)
+    ]
+    billows = [noise / np.percentile(noise, 98) for noise in billows]
+    sheet = np.zeros((frames * side, frames * side))
+    for i in range(frames**2):
+        age = i / (frames**2 - 1)
+        first = min(int(age * 2), 1)
+        noise = billows[first] + (billows[first + 1] - billows[first]) * smooth(0, 1, age * 2 - first)
+        out = far + 0.34 * (0.6 - noise) + 0.08 * wavy(side, 90, 2)
+        solid = (1 - smooth(0.10, 0.86, out)) * (0.6 + 0.4 * smooth(0.1, 0.9, noise))
+        # The thin parts go first.
+        solid = smooth(0.25 * age, 0.25 * age + 0.8, solid) * (1 - smooth(0.78, 0.97, far))
+        sheet[i // frames * side :, i % frames * side :][:side, :side] = solid
+    image = Image.fromarray((np.clip(sheet, 0, 1) * 255).astype("uint8"))
+    image.filter(ImageFilter.GaussianBlur(2.5)).save(OUT / "cloud.jpg", quality=85)
+
+
 OUT.mkdir(parents=True, exist_ok=True)
 sand()
 ice()
+cloud()

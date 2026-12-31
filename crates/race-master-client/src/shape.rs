@@ -1,4 +1,4 @@
-//! Generated meshes: bars and sheets with textures at the same scale everywhere.
+//! Generated meshes: sheets with textures at the same scale everywhere.
 
 use render_engine::glam::{Vec2, Vec3, Vec4};
 use render_engine::mesh::MeshData;
@@ -28,7 +28,7 @@ impl Dice {
     }
 }
 
-/// Builds a mesh facet by facet.
+/// Builds a mesh sheet by sheet.
 pub struct Shaper {
     mesh: MeshData,
     /// Metres that one texture repeat covers.
@@ -65,56 +65,6 @@ impl Shaper {
         self.mesh.uvs.push(uv / self.tile);
         self.mesh.colors.push(self.color);
         index
-    }
-
-    /// A flat convex polygon facing away from `inside`; `grain` maps a point onto the texture's
-    /// plane (metres).
-    fn facet(&mut self, corners: &[Vec3], inside: Vec3, grain: impl Fn(Vec3, Vec3) -> Vec2) {
-        for i in 1..corners.len() - 1 {
-            let (a, mut b, mut c) = (corners[0], corners[i], corners[i + 1]);
-            let mut normal = (b - a).cross(c - a);
-            if normal.length_squared() < 1e-12 {
-                continue;
-            }
-            if normal.dot(a - inside) < 0.0 {
-                (b, c) = (c, b);
-                normal = -normal;
-            }
-            let normal = normal.normalize();
-            let indices = [a, b, c].map(|p| self.vertex(p, normal, grain(p, normal)));
-            self.mesh.indices.extend(indices);
-        }
-    }
-
-    /// A round bar from `a` to `b`, `from` and `to` thick (radii), its ends closed.
-    pub fn bar(&mut self, a: Vec3, b: Vec3, (from, to): (f32, f32), sides: u32) {
-        let along = (b - a).normalize_or(Vec3::Y);
-        let across = along.any_orthonormal_vector();
-        let other = along.cross(across);
-        let length = (b - a).length();
-        #[allow(clippy::cast_precision_loss)]
-        let around = |i: u32| {
-            let turn = i as f32 / sides as f32;
-            let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
-            (turn, across * cos + other * sin)
-        };
-        let slope = along * ((from - to) / length.max(1e-3));
-        for i in 0..sides {
-            let ((t0, n0), (t1, n1)) = (around(i), around(i + 1));
-            let girth = std::f32::consts::TAU * from.max(to);
-            let corners = [
-                (a + n0 * from, n0, t0, 0.0),
-                (a + n1 * from, n1, t1, 0.0),
-                (b + n1 * to, n1, t1, length),
-                (b + n0 * to, n0, t0, length),
-            ]
-            .map(|(p, n, u, v)| self.vertex(p, (n + slope).normalize(), Vec2::new(u * girth, v)));
-            let [p, q, r, s] = corners;
-            self.mesh.indices.extend([p, q, r, p, r, s]);
-            let flat = |p: Vec3, _: Vec3| Vec2::new(p.dot(across), p.dot(other));
-            self.facet(&[a, a + n0 * from, a + n1 * from], b, flat);
-            self.facet(&[b, b + n0 * to, b + n1 * to], a, flat);
-        }
     }
 
     /// A grid of `columns`×`rows` quads whose vertices `at` places and colours (column, row).
