@@ -1,0 +1,79 @@
+[
+  {
+    "name": "Stepping Stones",
+    "note": "One level up, one level down: the small steps between the big climbs",
+    "text": "t1g030000600000145gan040rp5c1g4aha341jpaw5aa1h429a0g0xw",
+    "times": [
+      3050,
+      2514,
+      2262,
+      2064
+    ]
+  },
+  {
+    "name": "Spiral Stair",
+    "note": "Round in a circle and up over itself, and down again on the other side",
+    "text": "t1g0300004000001050gs34chj081ragm408qjy5hb0g0ge",
+    "times": [
+      3944,
+      3239,
+      2904,
+      2566
+    ]
+  },
+  {
+    "name": "Goat Path",
+    "note": "Tight bends up a hillside of loose road, and tight bends down",
+    "text": "t1g0300006000001050er060sc0cp846g4641rb0nh08pg80ee",
+    "times": [
+      3819,
+      3031,
+      2695,
+      2419
+    ]
+  },
+  {
+    "name": "Upper Deck",
+    "note": "Over your own head onto the road above, and over your head down again",
+    "text": "t1g0300006000001050g2380r22t2sn10t7420m0r128",
+    "times": [
+      3406,
+      2740,
+      2386,
+      2207
+    ]
+  },
+  {
+    "name": "Barrel Road",
+    "note": "Once around the road's own middle, to the left and to the right",
+    "text": "t1g0300008000001050gv060gpgn5882ht34203wr",
+    "times": [
+      2987,
+      2398,
+      2157,
+      1930
+    ]
+  },
+  {
+    "name": "From Wall to Wall",
+    "note": "Off one wall and straight up the other",
+    "text": "t1g0300008000001050gvg60gpgn5862hv2r203cr",
+    "times": [
+      2971,
+      2402,
+      2147,
+      1910
+    ]
+  },
+  {
+    "name": "High Shelf",
+    "note": "Leaps that land higher than they left",
+    "text": "t1g0300006000001050jy010r208srb2m41ay0h2ga5c203z8",
+    "times": [
+      2731,
+      2406,
+      2201,
+      2012
+    ]
+  }
+]

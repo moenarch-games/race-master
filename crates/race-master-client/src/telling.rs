@@ -127,7 +127,11 @@ fn place(part: &Placed) -> String {
             .to_owned();
         }
         "bend" if id.starts_with("bend-1") => "corner",
+        "bend" if id.starts_with("bend-up") => "climbing bend",
+        "bend" if id.starts_with("bend-down") => "falling bend",
         "wall" if id.starts_with("wall-bend") => "wall bend",
+        "wall" if id.starts_with("wall-over") => "wall to wall",
+        "half" => "half loop",
         "ess" => "S-bend",
         "narrow" => "narrows",
         "fall" => "descent",
@@ -135,7 +139,7 @@ fn place(part: &Placed) -> String {
         "finish" => "last straight",
         known => known,
     };
-    let turns = matches!(stem, "bend" | "bank" | "bowl" | "wall");
+    let turns = matches!(stem, "bend" | "bank" | "bowl" | "wall" | "half");
     let side = match id.rsplit('-').next() {
         Some("l") if turns => "left ",
         Some("r") if turns => "right ",

@@ -12,7 +12,7 @@
 
 use crate::biome::{BIOMES, Biome};
 use crate::math::{Vector, between};
-use crate::piece::{CELL, Frame, Join, LEVEL, PIECES, Piece, Role};
+use crate::piece::{CELL, Frame, Join, KIT_PIECES, LEVEL, PIECES, Piece, Role};
 use crate::surface::Surface;
 use std::collections::HashMap;
 
@@ -705,6 +705,12 @@ impl Track {
         };
         let mut hasher = crate::hash::Hasher::default();
         hasher.bytes(road_text(&parts).as_bytes());
+        // The shape of a piece the kit does not have belongs to the road that has it.
+        for part in &parts {
+            if usize::from(part.piece) >= KIT_PIECES {
+                part.piece().hash_into(&mut hasher);
+            }
+        }
         hasher.finish()
     }
 

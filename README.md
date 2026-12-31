@@ -139,7 +139,11 @@ B on any track lets you change a copy of it; **Build → New track** in the menu
 3. B drives it at once, however far it is; B again brings you back to where you were. H drives from the
    piece under the pointer.
 4. What is wrong is marked in the track: the piece, the place, and the reason in words.
-5. With a finish at its end the three machine drivers try it, and their times are the medals. If they fall,
+5. Bends and slopes come in small steps: `Rise` and `Sink` lead one level up or down, and `Bend 2` and `Bend 3` are
+   there level, climbing and falling. The number on a tile says by how many levels a piece leads up or down. A half
+   loop turns the road back over its own head, eight levels higher or lower and three cells to the side; come to one
+   that goes up with a pad behind you.
+6. With a finish at its end the three machine drivers try it, and their times are the medals. If they fall,
    the place is marked, and your own time sets gold. At a pad beside the way it says whether the gold driver
    goes for it: one that nobody would leave their way for asks for nothing.
 
@@ -168,6 +172,16 @@ B on any track lets you change a copy of it; **Build → New track** in the menu
 | ![The same track a moment later, from the car](docs/pictures/built-drive.jpg) | ![The list of own tracks](docs/pictures/own-tracks.jpg) |
 
 ![A loop, a jump and a finish are laid one after another, and driven](docs/pictures/steps.jpg)
+
+Seven short tracks, each built around some of these pieces, to open and take apart
+([the texts and times](crates/race-master-sim/examples/built-tracks.json)):
+[Stepping Stones](https://moenarch-games.github.io/race-master/#code=t1g030000600000145gan040rp5c1g4aha341jpaw5aa1h429a0g0xw&name=Stepping%20Stones),
+[Spiral Stair](https://moenarch-games.github.io/race-master/#code=t1g0300004000001050gs34chj081ragm408qjy5hb0g0ge&name=Spiral%20Stair),
+[Goat Path](https://moenarch-games.github.io/race-master/#code=t1g0300006000001050er060sc0cp846g4641rb0nh08pg80ee&name=Goat%20Path),
+[Upper Deck](https://moenarch-games.github.io/race-master/#code=t1g0300006000001050g2380r22t2sn10t7420m0r128&name=Upper%20Deck),
+[Barrel Road](https://moenarch-games.github.io/race-master/#code=t1g0300008000001050gv060gpgn5882ht34203wr&name=Barrel%20Road),
+[From Wall to Wall](https://moenarch-games.github.io/race-master/#code=t1g0300008000001050gvg60gpgn5862hv2r203cr&name=From%20Wall%20to%20Wall),
+[High Shelf](https://moenarch-games.github.io/race-master/#code=t1g0300006000001050jy010r208srb2m41ay0h2ga5c203z8&name=High%20Shelf).
 
 Tracks are kept in the browser, or in `~/.local/share/race-master` natively, as you build them. **Share**
 copies a link with the track, its name and your best run; it needs a track that somebody came through, a

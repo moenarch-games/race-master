@@ -33,6 +33,25 @@ pub fn short(id: &str) -> String {
     first.into_iter().chain(letters).collect()
 }
 
+/// What is written on a piece's tile: its name, and by how many levels it leads up or down. Pictures of
+/// a level bend and a climbing one are alike; what the number says is left out of the name.
+pub fn label(piece: u8) -> (String, Option<String>) {
+    let piece = &PIECES[usize::from(piece)];
+    let levels = piece.exit[1];
+    let name = short(&piece.id);
+    if levels == 0 {
+        return (name, None);
+    }
+    let name = name
+        .split(' ')
+        .filter(|word| !["up", "down"].contains(word));
+    let sign = if levels > 0 { "+" } else { "−" };
+    (
+        name.collect::<Vec<&str>>().join(" "),
+        Some(format!("{sign}{}", levels.abs())),
+    )
+}
+
 fn group(piece: &Piece) -> &'static str {
     let lowest_up = piece.frames.iter().map(|f| f.up.1).fold(1.0, f32::min);
     let heights = piece.frames.iter().map(|f| f.at.1.abs());
@@ -158,5 +177,16 @@ mod tests {
         assert_ne!(beside(first, 0, 1), first);
         assert_eq!(title(&PIECES[usize::from(first)]), "Straight");
         assert_eq!(short("wall-bend-l"), "Wall bend");
+    }
+
+    #[test]
+    fn no_two_tiles_say_the_same() {
+        let labels = GROUPS.iter().flat_map(|group| &group.pieces);
+        let labels: Vec<_> = labels.map(|&piece| label(piece)).collect();
+        for (i, label) in labels.iter().enumerate() {
+            assert!(!labels[..i].contains(label), "{label:?}");
+        }
+        let down = Piece::number("bend-down-2-r").unwrap();
+        assert_eq!(label(down), ("Bend 2".to_owned(), Some("−1".to_owned())));
     }
 }

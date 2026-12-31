@@ -1,7 +1,7 @@
 //! Tracks on the command line.
 //!
-//! - `sweep COUNT [LEVEL] [FIRST]`: makes that many seeds of a level (or of all) and reports how
-//!   they came out.
+//! - `sweep COUNT [LEVEL] [FIRST] [wide]`: makes that many seeds of a level (or of all) and reports how
+//!   they came out; with `wide` also out of the pieces that the generator does not use.
 //! - `show SEED LEVEL`: one track's pieces, times and text.
 //! - `list COUNT LEVEL [FIRST]`: a line for each seed, to pick from. `~` is dirt, `=` ice, `<` and
 //!   `>` a pad at a side.
@@ -11,6 +11,7 @@
 
 use race_master_sim::driver::{Driver, SKILLS, Skill};
 use race_master_sim::generate::{Cut, Generator, LEVELS, Made, TrackId};
+use race_master_sim::piece::KIT_PIECES;
 use race_master_sim::pilot::Search;
 use race_master_sim::replay::clock;
 use race_master_sim::run::{Event, Run};
@@ -27,9 +28,10 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("sweep") => {
             let first = number(3).unwrap_or(1);
+            let wide = args.last().is_some_and(|last| last == "wide");
             for level in 0..LEVELS {
                 if number(2).is_none_or(|only| only == u32::from(level)) {
-                    sweep(first, number(1).unwrap_or(20), level);
+                    sweep(first, number(1).unwrap_or(20), level, wide);
                 }
             }
         }
@@ -66,7 +68,7 @@ fn main() {
         }
         Some("series") => series(),
         _ => println!(
-            "tracks sweep COUNT [LEVEL] [FIRST] | list COUNT LEVEL [FIRST] | show SEED LEVEL | drive SEED LEVEL SKILL | series"
+            "tracks sweep COUNT [LEVEL] [FIRST] [wide] | list COUNT LEVEL [FIRST] | show SEED LEVEL | drive SEED LEVEL SKILL | series"
         ),
     }
 }
@@ -244,7 +246,7 @@ fn shape(made: &Made) -> HashSet<Vec<u8>> {
     pieces.windows(3).map(<[u8]>::to_vec).collect()
 }
 
-fn sweep(first: u32, count: u32, level: u8) {
+fn sweep(first: u32, count: u32, level: u8, wide: bool) {
     let next = AtomicU32::new(first);
     let results = Mutex::new(Vec::new());
     let start = Instant::now();
@@ -257,7 +259,13 @@ fn sweep(first: u32, count: u32, level: u8) {
                         return;
                     }
                     let begin = Instant::now();
-                    let result = Generator::new(TrackId { seed, level }).finish();
+                    let id = TrackId { seed, level };
+                    let new = if wide {
+                        Generator::wide
+                    } else {
+                        Generator::new
+                    };
+                    let result = new(id).finish();
                     let took = begin.elapsed().as_secs_f32();
                     results.lock().expect("a list").push((seed, result, took));
                 }
@@ -320,6 +328,7 @@ fn sweep(first: u32, count: u32, level: u8) {
         )
     );
     let mut uses: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut kinds = Vec::new();
     for made in &made {
         let ids: HashSet<&str> = made
             .course
@@ -332,6 +341,7 @@ fn sweep(first: u32, count: u32, level: u8) {
                     .unwrap_or(id)
             })
             .collect();
+        kinds.push(ids.len() as f32);
         for id in ids {
             *uses.entry(id).or_default() += 1;
         }
@@ -341,6 +351,15 @@ fn sweep(first: u32, count: u32, level: u8) {
         .map(|(id, n)| format!("{id} {:.0}%", 100.0 * *n as f32 / made.len().max(1) as f32))
         .collect();
     println!("  tracks with: {}", uses.join(", "));
+    println!("  different pieces a track: {}", spread(kinds));
+    let own = |m: &&Made| {
+        let parts = m.track.parts.iter();
+        parts.filter(|p| usize::from(p.piece) >= KIT_PIECES).count() as f32
+    };
+    println!(
+        "  of the game's own shapes a track: {}",
+        spread(made.iter().map(own).collect())
+    );
     let shapes: Vec<_> = made.iter().map(|m| shape(m)).collect();
     let mut closest = Vec::new();
     for (i, a) in shapes.iter().enumerate() {
