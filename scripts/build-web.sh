@@ -29,6 +29,7 @@ fi
 
 scripts/fetch-kit.sh
 scripts/fetch-biomes.sh
+scripts/pack-kits.sh
 cargo build -p race-master-client --lib --target wasm32-unknown-unknown --release --locked
 rm -rf web/dist
 "$bindgen" "${flags[@]}" --target web --no-typescript --out-dir web/dist \
@@ -51,6 +52,10 @@ mkdir -p web/dist/fonts
 cp crates/race-master-client/assets/fonts/* web/dist/fonts/
 # A page is sent such a file as it is: packed, it is less than half as large.
 gzip -9 --no-name --stdout target/stunt-track.kit.tar > web/dist/stunt-track.kit.tar.gz
+for land in sea canyon snow; do
+  gzip -9 --no-name --stdout "target/rocks-$land.kit.tar" > "web/dist/rocks-$land.kit.tar.gz"
+done
+gzip -9 --no-name --stdout target/trackside.kit.tar > web/dist/trackside.kit.tar.gz
 mkdir -p web/dist/biomes
 cp target/biomes/*.glb web/dist/biomes/
 echo "web/dist is ready: python3 -m http.server -d web/dist"

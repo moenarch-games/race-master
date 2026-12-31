@@ -589,7 +589,9 @@ impl Game {
             let Some(way) = &mut self.way else {
                 return false;
             };
-            land = match way.step(&mut gpu.world, self.stage.shape()) {
+            // Half a frame's time: where frames are slow, one piece a frame would take minutes.
+            let time = Duration::from_secs_f32((self.frame * 0.5).clamp(0.004, 0.5));
+            land = match way.step(&mut gpu.world, self.stage.shape(), time) {
                 Ok(None) => return false,
                 Ok(land) => land,
                 Err(why) => {

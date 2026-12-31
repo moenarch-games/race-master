@@ -47,6 +47,17 @@ impl Shore {
         })
     }
 
+    /// The shore about a rock of any shape.
+    pub fn about(at: Vec2, radius: f32) -> Self {
+        Self {
+            at,
+            half: Vec2::splat(radius * 0.8),
+            turn: 0.0,
+            edge: 1.0,
+            fall: 1.3,
+        }
+    }
+
     /// How deep the sand it gathers lies here, and how much of the bed is that sand.
     fn sand(&self, at: Vec2) -> (f32, f32) {
         // As the model's own x and z.

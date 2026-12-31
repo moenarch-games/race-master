@@ -1,0 +1,7 @@
+{
+  "blenderVersion": "5.3.0",
+  "recipes": {
+    "kits/recipes/trackside.py": "25774ebc74f62d9a5abe74f4bf5454077e73f1eef876cf27aeb3414a88581133"
+  },
+  "provenance": "original: built by the recipe from numbers and seeds"
+}

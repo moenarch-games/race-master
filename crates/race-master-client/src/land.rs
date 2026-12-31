@@ -7,6 +7,7 @@
 //! the surroundings that light everything live are the ones it was baked with.
 
 use crate::kit::{Model, Part};
+use crate::rocks::{self, Quarry};
 use race_master_sim::biome::Biome;
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 use render_engine::impostor::{ImpostorLayout, OctahedralImpostor};
@@ -27,6 +28,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use web_time::{Duration, Instant};
 
 /// What the live things stand in.
 #[derive(Clone)]
@@ -48,14 +50,21 @@ pub fn exposure(ev100: f32) -> f32 {
 pub struct Stone {
     pub model: Rc<Model>,
     pub radius: f32,
+    pub high: f32,
+    /// Half its length along x and its width along z.
+    pub half: Vec2,
     pub material: MaterialId,
+    /// Whether it may be turned: one with the light in its picture may not.
+    pub turns: bool,
 }
 
 /// A biome that is in the world.
 pub struct Land {
     pub light: Light,
-    /// The baked rocks.
+    /// Its rocks.
     pub stones: Vec<Stone>,
+    /// What people put up beside a track.
+    pub side: Vec<Stone>,
     /// Flat pictures of plants, from every side.
     pub plants: Vec<Stone>,
     /// It stands in the sea.
@@ -116,7 +125,7 @@ impl Land {
 }
 
 /// A biome's file as it arrives: nothing yet, what it holds, or why it does not come.
-type Arriving = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
+pub type Arriving = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
 
 /// Asks for a biome's file.
 #[cfg(target_arch = "wasm32")]
@@ -148,6 +157,10 @@ pub struct Way {
     pub to: Biome,
     arriving: Arriving,
     opening: Option<Opening>,
+    /// The land, once it is there and waits for its rocks and for what stands beside a track.
+    land: Option<Land>,
+    kits: Vec<Arriving>,
+    quarry: Option<Quarry>,
 }
 
 impl Way {
@@ -156,17 +169,35 @@ impl Way {
             to,
             arriving: ask(to),
             opening: None,
+            land: None,
+            kits: vec![
+                rocks::ask("trackside"),
+                rocks::ask(&format!("rocks-{}", to.id())),
+            ],
+            quarry: None,
         }
     }
 
-    /// Goes on for one step; the land at the end of it. `shape` is as [`Opening::work`] has it.
+    /// Goes on for one step, or for so long where the steps are small; the land at the end of it. `shape` is as [`Opening::work`] has it.
     ///
     /// # Errors
     ///
     /// If the file does not come, or is not one of the kit's.
-    pub fn step(&mut self, world: &mut World, shape: &LodChain) -> Result<Option<Land>, String> {
+    pub fn step(
+        &mut self,
+        world: &mut World,
+        shape: &LodChain,
+        time: Duration,
+    ) -> Result<Option<Land>, String> {
+        if self.land.is_some() {
+            return self.furnish(world, time);
+        }
         if let Some(opening) = &mut self.opening {
-            return opening.work(world, shape);
+            self.land = opening.work(world, shape)?;
+            if self.land.is_some() {
+                self.opening = None;
+            }
+            return Ok(None);
         }
         if let Some(file) = self.arriving.take() {
             self.opening = Some(Opening::new(&file?)?);
@@ -174,11 +205,49 @@ impl Way {
         Ok(None)
     }
 
+    /// Brings the game's own kits into the land that is there, for so long.
+    fn furnish(&mut self, world: &mut World, time: Duration) -> Result<Option<Land>, String> {
+        let Some(quarry) = &mut self.quarry else {
+            if let Some(file) = self.kits.last().and_then(|kit| kit.take()) {
+                self.quarry = Some(Quarry::new(&file?)?);
+            }
+            return Ok(None);
+        };
+        let until = Instant::now() + time;
+        let rocks = loop {
+            if let Some(rocks) = quarry.work(world)? {
+                break rocks;
+            }
+            if Instant::now() >= until {
+                return Ok(None);
+            }
+        };
+        if let Some(land) = &mut self.land {
+            if self.kits.len() == 2 {
+                land.stones = rocks.stones;
+            } else {
+                land.side = rocks.stones;
+            }
+            land.meshes.extend(rocks.meshes);
+            land.textures.extend(rocks.textures);
+            land.materials.extend(rocks.materials);
+        }
+        self.quarry = None;
+        self.kits.pop();
+        Ok(self.land.take_if(|_| self.kits.is_empty()))
+    }
+
     /// Goes no farther.
     pub fn leave(self, world: &mut World) {
+        if let Some(quarry) = self.quarry {
+            quarry.leave(world);
+        }
+        if let Some(land) = self.land {
+            land.leave(world);
+        }
         let Some(opening) = self.opening else { return };
         let plants = opening.plants.into_iter().flatten();
-        for texture in opening.textures.into_iter().chain(plants) {
+        for texture in opening.textures.into_iter().flatten().chain(plants) {
             world.remove_texture(texture);
         }
     }
@@ -188,7 +257,8 @@ impl Way {
 struct Opening {
     json: Value,
     bin: Vec<u8>,
-    textures: Vec<TextureId>,
+    /// None for what is not drawn.
+    textures: Vec<Option<TextureId>>,
     /// What the plants look like, and where they are how deep.
     plants: Vec<[TextureId; 2]>,
 }
@@ -229,10 +299,14 @@ impl Opening {
     fn work(&mut self, world: &mut World, shape: &LodChain) -> Result<Option<Land>, String> {
         let done = self.textures.len();
         if done < self.json["textures"].as_array().map_or(0, Vec::len) {
+            if self.idle(done) {
+                self.textures.push(None);
+                return Ok(None);
+            }
             let texture = self
                 .picture(done)
                 .ok_or_else(|| format!("the land's picture {done} is damaged"))?;
-            self.textures.push(world.add_texture(&texture));
+            self.textures.push(Some(world.add_texture(&texture)));
             return Ok(None);
         }
         let next = self.plants.len();
@@ -246,6 +320,15 @@ impl Opening {
         let land = self.finish(world, shape);
         land.map(Some)
             .ok_or_else(|| "the land is not complete".to_owned())
+    }
+
+    /// Whether this is the picture of the land's own rocks, in whose place the game has its own.
+    fn idle(&self, texture: usize) -> bool {
+        let mut materials = self.json["materials"].as_array().into_iter().flatten();
+        materials.any(|material| {
+            let of = &material["pbrMetallicRoughness"]["baseColorTexture"]["index"];
+            material["name"] == "near" && whole(of) == Some(texture)
+        })
     }
 
     /// A plant by its number, and what is said of it.
@@ -412,11 +495,14 @@ impl Opening {
 
     fn finish(&mut self, world: &mut World, shape: &LodChain) -> Option<Land> {
         let extras = self.json["scenes"][0]["extras"].clone();
-        let mut textures = std::mem::take(&mut self.textures);
+        let textures = std::mem::take(&mut self.textures);
         let mut materials = BTreeMap::new();
         for (i, material) in self.json["materials"].as_array()?.iter().enumerate() {
             let name = material["name"].as_str()?;
-            let texture = |of: &Value| textures.get(whole(&of["index"])?).copied();
+            if name == "near" {
+                continue;
+            }
+            let texture = |of: &Value| *textures.get(whole(&of["index"])?)?;
             let color = texture(&material["pbrMetallicRoughness"]["baseColorTexture"])?;
             let most = |of: &str| real(&extras[of]);
             let fades = matches!(name, "seam" | "haze");
@@ -437,7 +523,6 @@ impl Opening {
                 _ => StandardMaterial {
                     base_color: Vec3::splat(match name {
                         "sky" | "haze" => real(&extras["sky"]["most"])?,
-                        "near" => most("near_most")?,
                         _ => most("land_most")?,
                     })
                     .extend(1.0),
@@ -461,14 +546,12 @@ impl Opening {
         let mut meshes = Vec::new();
         let mut around = Vec::new();
         let mut sky = None;
-        let mut stones: BTreeMap<String, Vec<(MeshId, Vec3)>> = BTreeMap::new();
         for node in self.json["nodes"].as_array()? {
             let name = node["name"].as_str()?;
+            if name.starts_with("near.") {
+                continue;
+            }
             let (data, material) = self.mesh(whole(&node["mesh"])?)?;
-            let high = data
-                .positions
-                .iter()
-                .fold(Vec3::ZERO, |high, p| high.max(*p));
             let mesh = world.add_mesh(&data);
             meshes.push(mesh);
             let material = materials.get(&material)?.1;
@@ -481,13 +564,7 @@ impl Opening {
                 appearance: Appearance::DEFAULT,
                 previous_world_from_local: None,
             };
-            if let Some(stone) = name.strip_prefix("near.") {
-                let stone = stone.strip_suffix(".far").unwrap_or(stone);
-                stones
-                    .entry(stone.to_owned())
-                    .or_default()
-                    .push((mesh, high));
-            } else if name == "sky" {
+            if name == "sky" {
                 let base = instance(0.0);
                 sky = Some((world.add_instance(base), base));
             } else {
@@ -495,40 +572,8 @@ impl Opening {
                 around.push((world.add_instance(base), base));
             }
         }
-        let stones = stones.into_iter().map(|(name, levels)| {
-            let of = &extras["near"][&name];
-            let (radius, height) = (real(&of["radius"])?, real(&of["height"])?);
-            let mut chain = shape.clone();
-            chain.center = Vec3::Y * height / 2.0;
-            chain.radius = radius.hypot(height / 2.0);
-            chain.max_distance = None;
-            chain.levels.truncate(levels.len());
-            for (level, least) in chain.levels.iter_mut().zip([0.16, 0.0]) {
-                level.min_screen_size = least;
-            }
-            let part = Part {
-                name: name.clone(),
-                meshes: levels.iter().map(|level| level.0).collect(),
-            };
-            let model = Rc::new(Model {
-                parts: vec![part],
-                chain,
-            });
-            Some((model, radius))
-        });
-        let stones: Vec<_> = stones.collect::<Option<_>>()?;
-        let named = |wanted: &str| {
-            let mut all = materials.values();
-            all.find(|(name, _)| name == wanted).map(|(_, id)| *id)
-        };
-        let rock = named("near").or_else(|| named("sky"))?;
-        let stones = stones.into_iter().map(|(model, radius)| Stone {
-            model,
-            radius,
-            material: rock,
-        });
-        let stones = stones.collect();
         let mut all: Vec<_> = materials.into_values().map(|(_, id)| id).collect();
+        let mut textures: Vec<_> = textures.into_iter().flatten().collect();
         let mut plants = Vec::new();
         for (i, pictures) in std::mem::take(&mut self.plants).into_iter().enumerate() {
             textures.extend(pictures);
@@ -564,7 +609,10 @@ impl Opening {
                     chain,
                 }),
                 radius: radius * 0.6,
+                high: center.y + radius,
+                half: Vec2::splat(radius * 0.6),
                 material,
+                turns: false,
             });
         }
         let sun = &extras["sun"];
@@ -580,7 +628,8 @@ impl Opening {
                 fill: level * FILL / bright,
             },
             water: extras["water"] == true,
-            stones,
+            stones: Vec::new(),
+            side: Vec::new(),
             plants,
             sky: sky?,
             around,

@@ -361,7 +361,7 @@ pub fn picture(jpeg: &[u8], format: TextureFormat, anisotropy: u16) -> TextureDa
     }
 }
 
-type Tar = BTreeMap<String, Vec<u8>>;
+pub type Tar = BTreeMap<String, Vec<u8>>;
 
 /// The names of a scene's nodes in the order in which the reader gives its parts, which it gives
 /// no names (render-engine#692): from the last to the first.
@@ -382,7 +382,7 @@ fn nodes(kit: &Files<Tar>, key: &str, variant: &str) -> Result<Vec<String>, Stri
 }
 
 /// The files of a tar archive as asset-tooling packs them (ustar: regular files, short names).
-fn unpack(tar: &[u8]) -> Result<Tar, String> {
+pub fn unpack(tar: &[u8]) -> Result<Tar, String> {
     const BLOCK: usize = 512;
     let text = |field: &[u8]| {
         let end = field.iter().position(|byte| *byte == 0);

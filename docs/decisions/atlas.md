@@ -28,6 +28,10 @@ what is recommended; nothing below "Open" is decided.
   to the owner were: rocks in the fjord almost black away from the sun, far ground in the canyon that
   repeats, dirt close to sand in colour, rocks in the sea still the old ones, and a standstill of up to three
   seconds while a land loads. They wait. Whether a fourth land comes was not asked and is open below.
+- **The world beside the road is generated, and much richer.** 2026-12-31: "Okay, we need much better procedurally
+  generated assets for race-master". It lifts "mechanics first" for this. What was made of it: rocks grown from
+  seeds in all three lands, gorges and landmarks along the way, and stands, flags, boards and balloons beside the
+  track. Which things, how many and where are choices of the makers, not the owner's.
 
 What follows from the direction (short tracks from pieces, instant restarts, one fast arcade car,
 medals, ghosts, exact times) is an interpretation. The parts of it that could well have gone otherwise

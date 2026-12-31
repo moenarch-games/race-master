@@ -84,13 +84,27 @@ pub async fn kit() -> Result<Vec<u8>, String> {
 ///
 /// If it did not arrive.
 pub async fn biome(id: &str) -> Result<Vec<u8>, String> {
+    asked("biome", id).await
+}
+
+/// What the page's function of this name fetches.
+async fn asked(function: &str, id: &str) -> Result<Vec<u8>, String> {
     let failed = |error: JsValue| format!("{error:?}");
     let window = web_sys::window().ok_or("no window")?;
-    let ask = js_sys::Reflect::get(&window, &"biome".into()).map_err(failed)?;
+    let ask = js_sys::Reflect::get(&window, &function.into()).map_err(failed)?;
     let ask: js_sys::Function = ask.into();
     let file = ask.call1(&window, &id.into()).map_err(failed)?;
     let file = JsFuture::from(js_sys::Promise::resolve(&file));
     Ok(js_sys::Uint8Array::new(&file.await.map_err(failed)?).to_vec())
+}
+
+/// One of the game's own kits, which the page fetches with a biome's file.
+///
+/// # Errors
+///
+/// If it did not arrive.
+pub async fn own(id: &str) -> Result<Vec<u8>, String> {
+    asked("own", id).await
 }
 
 /// The first frame is on its way: the page takes its loading note away.
