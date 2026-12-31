@@ -68,15 +68,15 @@ are listed as open.
   were left out: each closes that one road and nothing else, and the palette has 41 tiles already. No piece ends
   leaning, so that every end fits every other. *Recommended:* leave them out until a builder asks; a leaning
   join would double the pieces.
-- **How far does a half loop turn over?** Now: by about 130°, eight levels up or down, and it comes back three
+- **How far does a half loop turn over?** Now: by about 125°, eight levels up or down, and it comes back three
   cells to the side. One that comes back right above itself was tried in some twenty shapes: it asks the car to
   steer or twists too fast while it hangs, and at some speeds a driver fell off each of them. *Recommended:* keep.
 - **Do generated tracks get the new pieces?** Now: no. A seed gives the same track as before, and so do the track of
   the day and every old link. "Let the machine go on" in the editor does use them, as nothing is stored by its seed.
   Tried on the seeds 301 to 500 of every level: each still gives a track, at about as many tries. Half of the
-  tracks have two or more of the new pieces on the first two levels and one or more on the others; at the top 34 %
+  tracks have two or more of the new pieces on the first two levels and one or more on the others; at the top 43 %
   have a half loop up and 20 % a roll. Tracks become a little less alike: what a track shares with the one most
-  like it falls from 24, 20, 22, 22 and 30 % to 21, 16, 21, 20 and 28 %, level by level. *Recommended:* not for that
+  like it falls from 24, 20, 22, 22 and 30 % to 21, 16, 21, 19 and 28 %, level by level. *Recommended:* not for that
   alone, as every seed would become another track and its times would go; switch them on together with the next
   change that makes new tracks anyway.
 - **Which surfaces?** Now: tarmac, dirt and ice. Ice has the grip of neither and rolls as freely as tarmac, so

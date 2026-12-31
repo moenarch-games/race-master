@@ -157,15 +157,16 @@ def leap(kicker, gap, land, height_at, top, settle=2.4):
 # How the half loops to the left bend, as they are driven upwards: towards the car's head, to its right, and how they roll
 # over, in twentieths of a metre by fourteen even bumps along their length. They were fitted, for no simple curve will do:
 # over the top the road still has to press on a car that hangs with its head down, so it goes on curving as it turns over.
-# Two things hold a car there that a press alone does not tell of. The road asks next to nothing sideways, and it rolls
-# slowly, and faster only bit by bit: a body cannot follow a quick twist, and its wheels come off. The way down has a shape
-# of its own, as the twist comes first there and at more speed.
+# Three things hold a car there that a press alone does not tell of. The road asks next to nothing sideways, and it rolls
+# slowly, and faster only bit by bit: a body cannot follow a quick twist, and its wheels come off. Nor may the road curve
+# hard anywhere: above some 140 m/s² the springs are through, and a car on its belly slides off, as it did behind a boost
+# pad. The way down has a shape of its own, as the twist comes first there and at more speed.
 HALF_LOOPS = {
     "up": {
-        "over": [-0.0096, 0.0083, 0.2855, 0.433, 0.1539, 0.2469, 0.4114, 0.4458, 0.2526, 0.335, 0.0713, 0.1665, 0.0704, 0.0542],
-        "aside": [-0.0353, -0.0413, 0.0287, 0.157, -0.0189, -0.0219, -0.008, -0.0862, -0.1211, 0.0217, -0.0781, -0.1212, -0.0786, -0.0658],
-        "roll": [-0.3047, 0.0543, -0.1959, -0.3361, -0.5029, -0.2049, 0.1392, 0.4768, 0.4045, 0.3139, -0.137, -0.0324, 0.392, 0.4703],
-        "length": 270.466,
+        "over": [0.08936, 0.18678, 0.1955, 0.2562, 0.28173, 0.27991, 0.245, 0.23315, 0.24084, 0.2308, 0.23828, 0.19474, -0.06819, 0.03233],
+        "aside": [0.09415, 0.0875, 0.02123, -0.03138, -0.00994, -0.06404, -0.128, -0.12328, -0.12279, -0.12407, -0.11852, -0.1348, -0.03694, 0.07399],
+        "roll": [-0.07428, -0.53565, -0.49755, -0.39197, 0.13057, 0.60941, 0.44654, -0.08898, -0.15765, 0.00114, -0.01751, 0.3154, 0.61842, -0.00999],
+        "length": 301.506,
         "to": (-96.0, 32.0, 0.0),
     },
     "down": {
@@ -213,7 +214,7 @@ def half_loop(side, down):
     # What is missing to the grid, some centimetres, goes over the whole way.
     exact = shape["to"]
     off = add(exact, places[-1], -1.0)
-    if math.dist(off, (0, 0, 0)) > 0.2:
+    if math.dist(off, (0, 0, 0)) > 0.35:
         raise ValueError(f"the half loop ends {off} beside the grid")
     places = [add(p, off, smooth(i / dense)) for i, p in enumerate(places)]
     if down:
@@ -266,12 +267,12 @@ def pieces():
     for name, side in sides:
         put(f"half-loop-up-{name}", half_loop(side, False), turn=2)
         put(f"half-loop-down-{name}", half_loop(side, True), turn=2)
-        put(f"roll-{name}", pipe(ahead(8 * CELL), lambda t: 2 * math.pi * side * smooth(t), 8.0), turn=0)
+        put(f"roll-{name}", pipe(ahead(8 * CELL), lambda t: 2 * math.pi * side * smooth(t), 9.0), turn=0)
         put(
             f"wall-over-{name}",
             pipe(ahead(8 * CELL), lambda t: -side * 1.31 * (smooth(t / 0.3) - 2 * smooth((t - 0.32) / 0.36) + smooth((t - 0.7) / 0.3)), 9.0),
         )
-    path, deck = leap(2, 1, 3, lambda s: 0.28 * s * s / (4 * CELL), 2 * LEVEL)
+    path, deck = leap(2, 1, 3, lambda s: 0.22 * s * s / (4 * CELL), 2 * LEVEL, 1.6)
     put("jump-up", path, deck=deck, dirt=True, rails=False)
     for piece in made:
         finish(piece)

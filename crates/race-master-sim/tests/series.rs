@@ -120,7 +120,12 @@ const OLD: [(&str, usize, usize, u64); 5] = [
         17_991_827_194_981_982_285,
     ),
     // The pieces that the game shapes itself: half loops, up and down.
-    ("t1g0300006000001050g2380r22t2sn10t7420m0r128", 16, 0, 0),
+    (
+        "t1g0300006000001050g2380r22t2sn10t7420m0r128",
+        16,
+        0,
+        13_259_680_829_889_474_491,
+    ),
 ];
 
 #[test]
