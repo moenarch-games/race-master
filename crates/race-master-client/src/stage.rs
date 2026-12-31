@@ -70,6 +70,14 @@ impl Shown {
         }
     }
 
+    /// Hub relative to the chassis. The simulation owns spin even while the tyre slips.
+    pub(crate) fn wheel(&self, i: usize) -> Mat4 {
+        let (lift, turned) = self.wheels[i];
+        let steer = if i < 2 { -self.steer } else { 0.0 };
+        let turn = Quat::from_euler(EulerRot::YXZ, steer, -turned, 0.0);
+        Mat4::from_rotation_translation(turn, vec3(build::hub(i)) + Vec3::Y * lift)
+    }
+
     pub fn ahead(&self) -> Vec3 {
         self.turn * Vec3::NEG_Z
     }
@@ -968,12 +976,8 @@ impl Stage {
         ];
         parts[0].appearance.tint = tint;
         let wheel = mesh(&self.kit.get("car.wheel"));
-        for (i, &(lift, turned)) in shown.wheels.iter().enumerate() {
-            let hub = build::hub(i);
-            let steer = if i < 2 { -shown.steer } else { 0.0 };
-            let turn = Quat::from_euler(EulerRot::YXZ, steer, -turned, 0.0);
-            let at = vec3(hub) + Vec3::Y * lift;
-            let place = body * Mat4::from_rotation_translation(turn, at);
+        for i in 0..shown.wheels.len() {
+            let place = body * shown.wheel(i);
             parts.push(instance(wheel, self.kit.lit, place));
         }
         if let Coat::Ghost(_) = coat {
