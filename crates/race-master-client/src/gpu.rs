@@ -50,6 +50,8 @@ pub struct Gpu {
     output: Output,
     pub world: World,
     size: (u32, u32),
+    /// The seconds by which particles have to go on before the next frame.
+    owed: f32,
 }
 
 /// Contact shadows under the car, the rails and the gates.
@@ -127,7 +129,13 @@ impl Device {
         (this, world)
     }
 
-    fn render(&mut self, world: &mut World, scene: &mut Scene, ui: &[Item]) -> Result<(), String> {
+    fn render(
+        &mut self,
+        world: &mut World,
+        scene: &mut Scene,
+        ui: &[Item],
+        seconds: f32,
+    ) -> Result<(), String> {
         scene.overlay = self.ui.quads(world, ui, 1.0);
         let view_of = |texture: &wgpu::Texture| {
             texture.create_view(&wgpu::TextureViewDescriptor {
@@ -159,6 +167,9 @@ impl Device {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        if seconds > 0.0 {
+            world.step_particles(&mut encoder, seconds, None);
+        }
         self.renderer.prepare(&mut self.viewport, world, scene, &[]);
         self.renderer
             .encode(&mut encoder, &self.viewport, world, &view, None);
@@ -247,6 +258,7 @@ impl Gpu {
             output: Output::Device(Box::new(device)),
             world,
             size,
+            owed: 0.0,
         }
     }
 
@@ -264,6 +276,7 @@ impl Gpu {
             output: Output::WebGl(webgl::Hud::default()),
             world,
             size: (size.width.max(1), size.height.max(1)),
+            owed: 0.0,
         })
     }
 
@@ -378,12 +391,23 @@ impl Gpu {
         }
     }
 
+    /// Lets the particles go on by so many seconds in the next frame.
+    pub fn pass(&mut self, seconds: f32) {
+        self.owed += seconds;
+    }
+
     /// Draws `scene` with `ui` over it.
     pub fn render(&mut self, scene: &mut Scene, ui: &[Item]) -> Result<(), String> {
+        let seconds = std::mem::take(&mut self.owed);
         match &mut self.output {
-            Output::Device(gpu) => gpu.render(&mut self.world, scene, ui),
+            Output::Device(gpu) => gpu.render(&mut self.world, scene, ui, seconds),
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl(hud) => webgl::render(hud, &mut self.world, scene, ui, self.size),
+            Output::WebGl(hud) => {
+                if seconds > 0.0 {
+                    self.world.mirror_step_particles(seconds);
+                }
+                webgl::render(hud, &mut self.world, scene, ui, self.size)
+            }
         }
     }
 

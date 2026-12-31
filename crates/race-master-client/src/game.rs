@@ -10,7 +10,7 @@ use crate::audio::{Hum, Sounds};
 use crate::build::{self, Builder};
 use crate::camera::{Camera, Mount, Subject, View};
 use crate::controls::{self, Controls};
-use crate::effects::Effects;
+use crate::effects::{self, Effects};
 use crate::gpu::Gpu;
 use crate::hud::{
     self, Building, Button, Goal, Hud, MEDAL_NAMES, Row, Shown as Told, Split, Tab, Today, TourRow,
@@ -35,7 +35,7 @@ use race_master_sim::generate::{LEVELS, TrackId};
 use race_master_sim::medals::{Medals, Reference};
 use race_master_sim::piece::Role;
 use race_master_sim::replay::{Recording, Refusal, clock};
-use race_master_sim::run::{Event, Run};
+use race_master_sim::run::{DROWNED, Event, Run};
 use race_master_sim::series::{SERIES, TOURS, Tour};
 use race_master_sim::surface::Surface;
 use race_master_sim::track::{Placed, Spot, Track};
@@ -46,6 +46,7 @@ use render_engine::scene::{
     Ambient, Camera as Lens, Fog, FogFalloff, Scene, ShadowFilter, ShadowMapSizes, Sun, SunShadows,
     Tonemapping,
 };
+use render_engine::world::World;
 use web_time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
@@ -965,7 +966,7 @@ impl Game {
             self.owed += seconds;
             while self.owed >= TICK {
                 self.owed -= TICK;
-                self.tick();
+                self.tick(&mut gpu.world);
             }
         }
     }
@@ -1156,7 +1157,7 @@ impl Game {
         }
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, world: &mut World) {
         let Some(player) = &mut self.player else {
             return;
         };
@@ -1187,9 +1188,9 @@ impl Game {
             if let Some(sounds) = &mut self.sounds {
                 sounds.event(event, now_ms);
             }
-            self.happened(event, &was);
+            self.happened(world, event, &was);
         }
-        self.dust();
+        self.throw(world, &events);
         if let Some(player) = &self.player {
             let course = &player.run.course;
             let along = player.run.car.along;
@@ -1222,7 +1223,7 @@ impl Game {
         self.watch.as_ref()?.against(&self.trail, from, to)
     }
 
-    fn happened(&mut self, event: Event, was: &Shown) {
+    fn happened(&mut self, world: &mut World, event: Event, was: &Shown) {
         match event {
             Event::Split(number, ticks) => {
                 let split = Split {
@@ -1241,10 +1242,9 @@ impl Game {
             Event::Missing(1) => self.say("One checkpoint is missing"),
             Event::Missing(count) => self.say(format!("{count} checkpoints are missing")),
             Event::PutBack => {
-                for i in 0..10 {
-                    let way = Vec3::new((i as f32).sin() * 3.0, 7.0, (i as f32).cos() * 3.0);
-                    let white = Vec3::new(0.75, 0.82, 0.84);
-                    self.effects.puff(was.at.with_y(0.4), way, 1.1, 0.8, white);
+                if was.at.y < DROWNED + 1.5 {
+                    let dry = self.lies == Some(Biome::Canyon);
+                    self.effects.plunge(world, was.at, was.velocity, dry);
                 }
                 if let Some(player) = &self.player {
                     self.camera.snap(&subject(&player.now, true, 0.0));
@@ -1329,37 +1329,41 @@ impl Game {
         });
     }
 
-    /// What the wheels throw up.
-    fn dust(&mut self) {
+    /// What the wheels throw up, and what flies where the body scrapes.
+    fn throw(&mut self, world: &mut World, events: &[Event]) {
         let Some(player) = &self.player else { return };
-        let car = &player.run.car;
-        let ticks = player.run.ticks_driven();
-        let velocity = player.now.velocity;
-        for (i, wheel) in car.wheels.iter().enumerate().skip(2) {
-            if !wheel.grounded() || !(ticks + i as u32 * 4).is_multiple_of(5) {
-                continue;
-            }
-            let (at, normal) = (vec3(wheel.contact), vec3(wheel.normal));
-            let speed = velocity.length();
-            match wheel.surface {
-                Surface::Dirt if wheel.scrub > 1.5 || speed > 16.0 => {
-                    let color = Vec3::new(0.50, 0.34, 0.20);
-                    let way = velocity * 0.25 + normal * 1.6;
-                    self.effects.puff(at + normal * 0.2, way, 0.55, 0.9, color);
-                }
-                Surface::Ice if wheel.scrub > 2.0 => {
-                    let way = velocity * 0.3 + normal * 1.2;
-                    let color = Vec3::new(0.80, 0.90, 0.95);
-                    self.effects.puff(at + normal * 0.2, way, 0.4, 0.6, color);
-                }
-                Surface::Tarmac if wheel.slip > 1.3 && wheel.scrub > 5.0 => {
-                    let way = velocity * 0.2 + normal;
-                    let color = Vec3::splat(0.75);
-                    self.effects.puff(at + normal * 0.2, way, 0.4, 0.7, color);
-                }
-                _ => {}
-            }
+        let (run, velocity) = (&player.run, player.now.velocity);
+        let car = &run.car;
+        self.effects.roll(world, &car.wheels, velocity, TICK);
+        let landing = events.iter().find_map(|event| match event {
+            Event::Landed(landing) => Some(landing.air.min(1.5) / 1.5),
+            _ => None,
+        });
+        if let Some(hard) = landing {
+            self.effects.land(world, &car.wheels, velocity, hard);
         }
+        let hit = events.iter().find_map(|event| match event {
+            Event::Hit(blow) => Some((blow * 3.0).min(40.0) as u32),
+            _ => None,
+        });
+        if !car.scraping && hit.is_none() {
+            return;
+        }
+        // It scrapes along the rail it is nearer to, or on its belly in the middle of the road.
+        let frame = run.course.at(car.along);
+        let (right, up) = (vec3(frame.right()), vec3(frame.up));
+        let off = (player.now.at - vec3(frame.at)).dot(right);
+        let shown = &player.now;
+        let turned = shown.ahead().dot(right) * off.signum() > 0.0;
+        let own = effects::corner(off.signum() * shown.up().dot(up).signum(), turned);
+        let rail = off.abs() > frame.half - 2.5;
+        let (at, normal) = if rail {
+            (shown.at + shown.turn * own, right * -off.signum())
+        } else {
+            (shown.at + shown.turn * own.with_y(0.08), up)
+        };
+        let count = hit.unwrap_or(0) + u32::from(car.scraping) * 5;
+        self.effects.sparks(world, at, normal, velocity, count);
     }
 
     fn view(&mut self, share: f32) -> View {
@@ -1397,6 +1401,12 @@ impl Game {
         }
         self.camera.rush = self.settings.share(Setting::Rush);
         self.camera.follow(&subject, self.frame)
+    }
+
+    /// Plays without the gamepads that are plugged in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn leave_gamepads(&mut self) {
+        (self.controls.listens, self.tools.listens) = (false, false);
     }
 
     /// Lets the camera follow for a frame that is not drawn.
@@ -1457,8 +1467,10 @@ impl Game {
         self.stage
             .show(&mut gpu.world, &cars, (view.eye, view.fov), self.time);
         let moving = self.menu.is_none() && self.preparing.is_none() && !self.building;
-        let seconds = if moving { self.frame } else { 0.0 };
-        self.effects.show(&mut gpu.world, seconds);
+        // In the menu all of it hangs in the air.
+        if self.menu.is_none() {
+            gpu.pass(self.frame);
+        }
         self.marks.show(&mut gpu.world);
         self.lay_out(size, SKINS[paint], &view);
         self.sound(&view, moving);

@@ -107,7 +107,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
  "x11rb",
 ]
 
@@ -567,7 +567,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1993,7 +1993,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?rev=bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7#bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7"
+source = "git+https://github.com/moritzbrantner/render-engine?rev=ce4578260c7aedf9ea56e0de6b2186b8c1074d31#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -2012,7 +2012,7 @@ dependencies = [
 [[package]]
 name = "render-engine-animation"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?rev=bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7#bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7"
+source = "git+https://github.com/moritzbrantner/render-engine?rev=ce4578260c7aedf9ea56e0de6b2186b8c1074d31#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "glam",
 ]
@@ -2020,7 +2020,7 @@ dependencies = [
 [[package]]
 name = "render-engine-kits"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine?rev=bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7#bfcb95be5c59fd7c3e81e280f98e3e3dd47a0ed7"
+source = "git+https://github.com/moritzbrantner/render-engine?rev=ce4578260c7aedf9ea56e0de6b2186b8c1074d31#ce4578260c7aedf9ea56e0de6b2186b8c1074d31"
 dependencies = [
  "basisu",
  "gltf",
@@ -2067,7 +2067,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2167,9 +2167,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.157"
+version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
 dependencies = [
  "itoa",
  "memchr",
@@ -2956,7 +2956,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3077,15 +3077,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets",
 ]

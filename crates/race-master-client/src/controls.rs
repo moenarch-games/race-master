@@ -182,6 +182,8 @@ pub struct Controls {
     sticks: GamepadAnalogPoller,
     analog: AnalogInputController,
     source: gamepad::Source,
+    /// Whether gamepads are read: pictures are played by their script alone.
+    pub listens: bool,
     /// How far the left and the right trigger are pulled.
     triggers: [f32; 2],
     /// Whether the last thing pressed was on a gamepad: hints name its buttons then.
@@ -226,6 +228,7 @@ impl Controls {
             held: SemanticControlState::new(),
             pressed: Vec::new(),
             source: gamepad::Source::new(),
+            listens: true,
             triggers: [0.0; 2],
             pad: false,
         }
@@ -244,8 +247,10 @@ impl Controls {
 
     /// Reads the gamepads; once a frame.
     pub fn poll(&mut self) {
-        let pads = self.source.read();
-        self.read(&pads);
+        if self.listens {
+            let pads = self.source.read();
+            self.read(&pads);
+        }
     }
 
     fn read(&mut self, pads: &[GamepadSnapshot]) {
