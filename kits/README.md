@@ -6,6 +6,7 @@ What only this game uses is made here, from recipes, with [asset-tooling](https:
 | --- | --- |
 | [`rocks-sea`, `rocks-canyon`, `rocks-snow`](rocks.md) | the rocks beside the road, one set for each land |
 | [`trackside`](trackside.md) | stands, flags, boards, floodlights and balloons |
+| [`race-master-sounds`](race-master-sounds.md) | recorded engine, tyres and signals; the game does not play them yet |
 
 The track, the cars and the gates are still asset-tooling's release `stunt-track-kit`, and the lands themselves are [biome-kit](https://github.com/moritzbrantner/biome-kit)'s.
 
